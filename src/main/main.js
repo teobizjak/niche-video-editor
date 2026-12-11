@@ -1,10 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, utilityProcess } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { probe } from '../core/ffmpeg.js';
 import { renderProject } from '../core/render.js';
 import { Library, VIDEO_EXT, IMAGE_EXT, AUDIO_EXT } from '../core/library.js';
+import { planEdit, applyPlan, explainApiError, DEFAULT_MODEL, MODELS } from '../core/autoedit.js';
+import { normalizeProject, trimRange } from '../core/project.js';
+import Anthropic from '@anthropic-ai/sdk';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win;
@@ -49,6 +52,9 @@ function runSmokeTest() {
         if (sel) document.querySelector(sel).scrollIntoView();
         return v.readyState;
       })()`);
+      if (process.env.NVE_SMOKE_JS) {
+        console.log('smoke js ->', await wc.executeJavaScript(process.env.NVE_SMOKE_JS));
+      }
       await new Promise((r) => setTimeout(r, 500));
       const img = await wc.capturePage();
       await fs.writeFile(process.env.NVE_SMOKE_OUT || 'smoke.png', img.toPNG());
@@ -93,6 +99,156 @@ async function getLibrary() {
 function libraryState(lib) {
   return { dir: lib.dir, items: lib.list(), tags: lib.allTags() };
 }
+
+// ---------- AI: API key, transcription, auto edit ----------
+
+function getApiKey() {
+  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+  if (!settings.apiKeyEnc) return '';
+  try {
+    const buf = Buffer.from(settings.apiKeyEnc, 'base64');
+    return settings.apiKeyPlain ? buf.toString('utf8') : safeStorage.decryptString(buf);
+  } catch {
+    return '';
+  }
+}
+
+function settingsView() {
+  const key = getApiKey();
+  return {
+    hasKey: Boolean(key),
+    keyHint: key ? `${key.slice(0, 7)}…${key.slice(-4)}` : '',
+    fromEnv: Boolean(process.env.ANTHROPIC_API_KEY),
+    model: settings.model || DEFAULT_MODEL,
+    models: MODELS,
+    libraryDir: settings.libraryDir,
+  };
+}
+
+ipcMain.handle('settings:get', () => settingsView());
+
+ipcMain.handle('settings:set', async (_e, patch) => {
+  if (typeof patch.apiKey === 'string') {
+    const key = patch.apiKey.trim();
+    if (!key) {
+      delete settings.apiKeyEnc;
+      delete settings.apiKeyPlain;
+    } else if (safeStorage.isEncryptionAvailable()) {
+      settings.apiKeyEnc = safeStorage.encryptString(key).toString('base64');
+      delete settings.apiKeyPlain;
+    } else {
+      settings.apiKeyEnc = Buffer.from(key, 'utf8').toString('base64');
+      settings.apiKeyPlain = true;
+    }
+  }
+  if (typeof patch.model === 'string' && MODELS.some((m) => m.id === patch.model)) settings.model = patch.model;
+  await saveSettings();
+  return settingsView();
+});
+
+ipcMain.handle('settings:test-key', async () => {
+  const key = getApiKey();
+  if (!key) return { ok: false, message: 'No API key saved.' };
+  try {
+    const client = new Anthropic({ apiKey: key, maxRetries: 1 });
+    await client.models.retrieve(settings.model || DEFAULT_MODEL);
+    return { ok: true, message: 'The key works.' };
+  } catch (err) {
+    return { ok: false, message: explainApiError(err) };
+  }
+});
+
+function modelsDir() {
+  return app.isPackaged ? path.join(process.resourcesPath, 'models') : path.resolve(here, '../../models');
+}
+
+function sendAi(stage, extra = {}) {
+  if (win && !win.isDestroyed()) win.webContents.send('ai:progress', { stage, ...extra });
+}
+
+const STAGE_TEXT = {
+  audio: 'Reading the audio…',
+  model: 'Loading speech recognition…',
+  download: 'Downloading speech recognition (first time only)…',
+  transcribe: 'Listening to the clip…',
+};
+
+function runTranscription(file, start, end) {
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(path.join(here, 'transcribe-process.js'), [], { serviceName: 'Speech recognition' });
+    let settled = false;
+    child.on('message', (msg) => {
+      if (msg.type === 'progress') sendAi('transcribe', { text: STAGE_TEXT[msg.stage] || 'Listening…', progress: msg.progress });
+      else if (msg.type === 'done') {
+        settled = true;
+        resolve(msg.result);
+        child.kill();
+      } else if (msg.type === 'error') {
+        settled = true;
+        reject(new Error(msg.message));
+        child.kill();
+      }
+    });
+    child.on('exit', (code) => {
+      if (!settled) reject(new Error(`Speech recognition stopped unexpectedly (code ${code}).`));
+    });
+    child.postMessage({
+      file,
+      start,
+      end,
+      modelsDir: modelsDir(),
+      cacheDir: path.join(app.getPath('userData'), 'models'),
+    });
+  });
+}
+
+async function transcriptFor(project, force) {
+  const { start, end } = trimRange(project);
+  const t = project.transcript;
+  if (!force && t && t.clipPath === project.clip.path && t.start <= start + 0.01 && t.end >= end - 0.01) return t;
+  const result = await runTranscription(project.clip.path, start, end);
+  return { clipPath: project.clip.path, start, end, words: result.words, text: result.text };
+}
+
+ipcMain.handle('ai:transcribe', async (_e, raw) => {
+  try {
+    const project = normalizeProject(raw);
+    const transcript = await transcriptFor(project, true);
+    return { transcript };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+
+ipcMain.handle('ai:autoedit', async (_e, raw, notes) => {
+  try {
+    const project = normalizeProject(raw);
+    if (!project.clip.path) return { error: 'Open a clip first.' };
+    const apiKey = getApiKey();
+    if (!apiKey) return { error: 'Add the Claude API key in Settings first.', needsKey: true };
+    Object.assign(project.clip, await probe(project.clip.path));
+    sendAi('transcribe', { text: 'Listening to the clip…' });
+    project.transcript = await transcriptFor(project, false);
+    const lib = await getLibrary();
+    const items = lib.list();
+    const { plan, model } = await planEdit({
+      project,
+      words: project.transcript.words,
+      library: items,
+      notes,
+      apiKey,
+      model: settings.model || DEFAULT_MODEL,
+      onStatus: (text) => sendAi('plan', { text }),
+      baseURL: process.env.NVE_ANTHROPIC_BASE_URL, // tests only
+    });
+    const { project: edited, skipped } = applyPlan(project, plan, project.transcript.words, items);
+    edited.transcript = project.transcript;
+    edited.ai = { notes: notes || '', summary: plan.summary || '' };
+    return { project: edited, plan, model, skipped, libraryEmpty: items.length === 0 };
+  } catch (err) {
+    return { error: explainApiError(err) };
+  }
+});
 
 ipcMain.handle('library:get', async () => libraryState(await getLibrary()));
 
@@ -211,6 +367,7 @@ ipcMain.handle('export:cancel', () => {
 });
 
 ipcMain.handle('shell:show', (_e, file) => shell.showItemInFolder(file));
+ipcMain.handle('shell:console', () => shell.openExternal('https://console.anthropic.com/settings/keys'));
 
 app.whenReady().then(async () => {
   await loadSettings();

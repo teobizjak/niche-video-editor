@@ -166,3 +166,12 @@ label.check input { width: auto; margin: 0; }
 .lib-card .thumb { overflow: hidden; }
 .lib-card .thumb img, .lib-card .thumb video { position: absolute; inset: 0; }
 #lib-add { flex: none; white-space: nowrap; }
+
+button.ai { background: linear-gradient(135deg, #7b5cff, #d14bff); border-color: transparent; color: #fff; font-weight: 600; }
+.card.wide { width: 520px; }
+.card a { color: #b9a6ff; }
+#ai-bar.indeterminate { width: 35% !important; animation: slide 1.2s ease-in-out infinite; }
+@keyframes slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+#ai-summary { font-size: 14px; }
+.row { flex-wrap: wrap; }
+.row button { white-space: nowrap; }

@@ -20,6 +20,7 @@ import {
   activeCaptions,
 } from '../core/draw.js';
 import { initLibrary, fileUrl } from './library-ui.js';
+import { initAi } from './ai-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $('#preview');
@@ -652,6 +653,20 @@ function placeFromLibrary(item, mode) {
 }
 
 const library = initLibrary({ onPlace: placeFromLibrary, toast });
+
+initAi({
+  getProject: () => project,
+  setProjectData: async (p) => {
+    const keepPath = projectPath;
+    await setProject(p, keepPath);
+  },
+  toast,
+  onCaptions: (caps) => {
+    project.captions = caps;
+    renderCaptionList();
+    rebuildLayout();
+  },
+});
 
 // ---------- project files ----------
 

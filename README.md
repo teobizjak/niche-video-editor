@@ -11,7 +11,10 @@ Desktop app (Windows first) that turns a found clip into the meme Shorts format:
 - **memes** that cover the clip or sit on it see-through (black and white by default), and **sound effects**, mixed with the clip audio
 - export as a 1080x1920 MP4 for YouTube Shorts
 
-Coming next (see the plan): AI auto edit with the Claude API, full timeline editor.
+- **✨ Auto edit**: the app listens to the clip (speech recognition runs on the computer), then Claude writes the hook with its red word and emojis,
+  the captions, the black and white punchline, and picks memes and sounds from the library by their tags. Everything stays editable.
+
+Coming next (see the plan): full timeline editor.
 
 ## Get the Windows app
 
@@ -46,6 +49,17 @@ npm start
 
 Space plays and pauses.
 
+### Auto edit (AI)
+
+1. Click **⚙ Settings**, paste a Claude API key (from console.anthropic.com → Settings → API keys), press **Test key**, then **Save**.
+   The key is stored encrypted on that computer only. You can also pick a cheaper model there.
+2. Open a clip, click **✨ Auto edit**, optionally write one line about what's funny, and press **Start**.
+3. In a few seconds you get a draft. Play it, fix anything, export. **Undo auto edit** brings back what you had before.
+
+Speech recognition (Whisper base, English) is built into the Windows app and runs offline. Only a few still frames, the transcript text
+and your library's names and tags are sent to Claude. Without an API key you can still press **🎙 From speech** under Captions to get captions.
+Each auto edit costs roughly a few cents of Claude API usage.
+
 ### Meme and sound library
 
 The left panel is your library. It lives in `Documents\Niche Video Editor\Library` (change it with the **⋯** button).
@@ -65,6 +79,7 @@ volume, and whether the clip's own sound is muted while it plays (on by default 
 - `src/main/`: Electron main process and preload
 - `src/renderer/`: editor UI
 - `npm test`: unit tests plus a real end-to-end render
+- `npm run fetch-model`: download the Whisper model into `models/` (the Windows build does this automatically)
 - `npm run render -- project.json out.mp4`: render a saved project without the UI
 
 The preview and the exporter use the same drawing code (`src/core/draw.js`), so what you see is what you get.

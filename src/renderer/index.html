@@ -13,9 +13,11 @@
     <header class="topbar">
       <div class="brand">Niche Video Editor</div>
       <div class="actions">
+        <button id="btn-settings" class="ghost" title="Settings">⚙ Settings</button>
         <button id="btn-new" class="ghost">New</button>
         <button id="btn-open" class="ghost">Open project</button>
         <button id="btn-save" class="ghost">Save project</button>
+        <button id="btn-autoedit" class="ai">✨ Auto edit</button>
         <button id="btn-export" class="primary">Export MP4</button>
       </div>
     </header>
@@ -115,7 +117,8 @@
         <details open>
           <summary>Captions <span id="cap-count" class="badge">0</span></summary>
           <div class="row">
-            <button id="btn-add-cap">+ Add at playhead</button>
+            <button id="btn-add-cap" title="Add a caption at the playhead">+ Add</button>
+            <button id="btn-transcribe" class="ghost" title="Make captions from the speech, without AI">🎙 From speech</button>
             <button id="btn-import-srt" class="ghost">Import .srt</button>
           </div>
           <label>Caption size <input id="cap-size" type="range" min="36" max="90" step="2" /></label>
@@ -161,6 +164,52 @@
         <div class="row end">
           <button id="btn-export-show" class="ghost hidden">Show file</button>
           <button id="btn-export-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+ <div id="settings-modal" class="modal hidden">
+      <div class="card wide">
+        <h3>Settings</h3>
+        <label>Claude API key
+          <input id="set-key" type="password" placeholder="sk-ant-…" autocomplete="off" />
+        </label>
+        <p class="hint" id="set-key-hint"></p>
+        <p class="hint">Get a key at <a href="#" id="link-console">console.anthropic.com</a> (Settings → API keys). It is saved encrypted on this computer only.</p>
+        <label>AI model
+          <select id="set-model"></select>
+        </label>
+        <p id="set-msg" class="muted"></p>
+        <div class="row end">
+          <button id="set-test" class="ghost">Test key</button>
+          <button id="set-close" class="ghost">Close</button>
+          <button id="set-save" class="primary">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="ai-modal" class="modal hidden">
+      <div class="card wide">
+        <h3 id="ai-title">✨ Auto edit</h3>
+        <div id="ai-form">
+          <p class="muted">The app listens to the clip, then Claude writes the hook, captions, picks the black &amp; white punchline and chooses memes and sounds from your library. You can change everything afterwards.</p>
+          <label>What's funny in this clip? (optional)
+            <textarea id="ai-notes" rows="3" placeholder="e.g. the teacher says there are no wrong answers and the kid answers with something awful"></textarea>
+          </label>
+          <p class="hint">This replaces the current hook, captions, black &amp; white moments, memes and sounds. Watermark and layout stay.</p>
+        </div>
+        <div id="ai-progress" class="hidden">
+          <div class="bar"><div id="ai-bar" class="indeterminate"></div></div>
+          <p id="ai-status" class="muted">Starting…</p>
+        </div>
+        <div id="ai-result" class="hidden">
+          <p id="ai-summary"></p>
+          <p id="ai-notes-out" class="hint"></p>
+        </div>
+        <div class="row end">
+          <button id="ai-undo" class="ghost hidden">Undo auto edit</button>
+          <button id="ai-cancel" class="ghost">Close</button>
+          <button id="ai-start" class="ai">✨ Start</button>
         </div>
       </div>
     </div>

@@ -80,6 +80,9 @@ export function normalizeProject(input) {
     inserts: Array.isArray(p.inserts) ? p.inserts : [],
     watermark: { ...base.watermark, ...(p.watermark || {}) },
     style: { ...base.style, ...(p.style || {}) },
+    // Last transcription, reused by the auto edit if the clip and trim match.
+    transcript: p.transcript && Array.isArray(p.transcript.words) ? p.transcript : null,
+    ai: p.ai && typeof p.ai === 'object' ? { notes: String(p.ai.notes || ''), summary: String(p.ai.summary || '') } : { notes: '', summary: '' },
   };
   out.captions = out.captions
     .filter((c) => c && typeof c.text === 'string')
@@ -220,4 +223,32 @@ function num(v, d) {
 
 export function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
+}
+
+// Simple captions straight from the transcript (no AI): 1-3 words each,
+// breaking at pauses and sentence ends.
+export function wordsToCaptions(words, { maxWords = 3, pause = 0.35 } = {}) {
+  const caps = [];
+  let cur = [];
+  const flush = () => {
+    if (!cur.length) return;
+    caps.push({
+      id: newId('cap'),
+      start: cur[0].start,
+      end: Math.max(cur[cur.length - 1].end, cur[0].start + 0.25),
+      text: cur.map((w) => w.text).join(' '),
+    });
+    cur = [];
+  };
+  words.forEach((w, i) => {
+    const prev = words[i - 1];
+    if (cur.length && (cur.length >= maxWords || w.start - prev.end > pause || /[.!?,]$/.test(prev.text))) flush();
+    cur.push(w);
+  });
+  flush();
+  for (let i = 0; i < caps.length - 1; i++) {
+    if (caps[i + 1].start - caps[i].end < 0.35) caps[i].end = caps[i + 1].start;
+    if (caps[i].end > caps[i + 1].start) caps[i].end = caps[i + 1].start;
+  }
+  return caps;
 }

@@ -5,3 +5,4 @@ out/
 *.mov
 smoke.png
 .DS_Store
+models/

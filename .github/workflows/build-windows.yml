@@ -15,7 +15,22 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Download the speech recognition model (bundled into the app)
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: whisper-${{ hashFiles('src/core/transcribe.js') }}
+      - run: node scripts/fetch-model.mjs
       - run: npm test
+      - name: Check speech recognition on a spoken sample
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.SetOutputToWaveFile("$env:RUNNER_TEMP\speech.wav")
+          $s.Speak("Hello students, welcome to art class. There are no wrong answers.")
+          $s.Dispose()
+          node scripts/check-transcribe.mjs "$env:RUNNER_TEMP\speech.wav" "hello students welcome to art class there are no wrong answers"
       - run: npx electron-builder --win --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

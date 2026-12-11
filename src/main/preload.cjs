@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   exportVideo: (project) => ipcRenderer.invoke('export:start', project),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   showInFolder: (file) => ipcRenderer.invoke('shell:show', file),
+  openConsole: () => ipcRenderer.invoke('shell:console'),
   library: {
     get: () => ipcRenderer.invoke('library:get'),
     import: (files, kind) => ipcRenderer.invoke('library:import', files, kind),
@@ -17,6 +18,20 @@ contextBridge.exposeInMainWorld('api', {
     remove: (id) => ipcRenderer.invoke('library:remove', id),
     chooseDir: () => ipcRenderer.invoke('library:choose-dir'),
     openFolder: () => ipcRenderer.invoke('library:open-folder'),
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    set: (patch) => ipcRenderer.invoke('settings:set', patch),
+    testKey: () => ipcRenderer.invoke('settings:test-key'),
+  },
+  ai: {
+    transcribe: (project) => ipcRenderer.invoke('ai:transcribe', project),
+    autoEdit: (project, notes) => ipcRenderer.invoke('ai:autoedit', project, notes),
+    onProgress: (cb) => {
+      const handler = (_e, p) => cb(p);
+      ipcRenderer.on('ai:progress', handler);
+      return () => ipcRenderer.removeListener('ai:progress', handler);
+    },
   },
   onExportProgress: (cb) => {
     const handler = (_e, p) => cb(p);

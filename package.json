@@ -9,15 +9,19 @@
     "start": "electron .",
     "render": "node src/cli/render.js",
     "test": "node --test test/*.test.js",
-    "dist:win": "electron-builder --win --publish never"
+    "dist:win": "electron-builder --win --publish never",
+    "fetch-model": "node scripts/fetch-model.mjs"
   },
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@huggingface/transformers": "^4.3.2",
     "@napi-rs/canvas": "^1.2.1",
     "@twemoji/svg": "^15.0.0",
     "ffmpeg-static": "^5.3.0",
-    "ffprobe-static": "^3.1.0"
+    "ffprobe-static": "^3.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "electron": "^45.7.0",
@@ -35,12 +39,18 @@
       "package.json",
       "!**/*.test.js",
       "!node_modules/ffprobe-static/bin/darwin/**",
-      "!node_modules/ffprobe-static/bin/linux/**"
+      "!node_modules/ffprobe-static/bin/linux/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**",
       "node_modules/ffprobe-static/**",
-      "node_modules/@napi-rs/**"
+      "node_modules/@napi-rs/**",
+      "node_modules/onnxruntime-node/**",
+      "node_modules/sharp/**",
+      "node_modules/@img/**"
     ],
     "win": {
       "target": [
@@ -64,6 +74,15 @@
     },
     "portable": {
       "artifactName": "${productName}-${version}-portable.exe"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "models",
+        "to": "models",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
   }
 }
