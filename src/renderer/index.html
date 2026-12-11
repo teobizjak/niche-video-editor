@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' file: data: blob:; media-src 'self' file: blob:; font-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <title>Niche Video Editor</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">Niche Video Editor</div>
+      <div class="actions">
+        <button id="btn-new" class="ghost">New</button>
+        <button id="btn-open" class="ghost">Open project</button>
+        <button id="btn-save" class="ghost">Save project</button>
+        <button id="btn-export" class="primary">Export MP4</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage">
+        <div class="preview-wrap" id="drop-zone">
+          <canvas id="preview" width="1080" height="1920"></canvas>
+          <div class="empty" id="empty-hint">
+            <p>Drop a video here</p>
+            <button id="btn-open-clip-hint" class="primary">Open clip…</button>
+          </div>
+        </div>
+        <div class="transport">
+          <button id="btn-play" class="icon" title="Play / pause (Space)">▶</button>
+          <input id="scrub" type="range" min="0" max="1" step="0.01" value="0" />
+          <span id="time" class="mono">0:00.0 / 0:00.0</span>
+        </div>
+        <video id="video" preload="auto" playsinline></video>
+      </section>
+
+      <aside class="panel">
+        <details open>
+          <summary>Clip</summary>
+          <div class="row">
+            <button id="btn-open-clip">Open clip…</button>
+            <span id="clip-name" class="muted ellipsis">No clip loaded</span>
+          </div>
+          <div class="grid2">
+            <label>Trim start (s)
+              <span class="inline"><input id="trim-start" type="number" step="0.1" min="0" /><button class="small" data-set-trim="start" title="Use playhead">⌖</button></span>
+            </label>
+            <label>Trim end (s)
+              <span class="inline"><input id="trim-end" type="number" step="0.1" min="0" /><button class="small" data-set-trim="end" title="Use playhead">⌖</button></span>
+            </label>
+          </div>
+          <label>Clip shape
+            <select id="clip-aspect">
+              <option value="source">Original</option>
+              <option value="16:9">16:9 wide</option>
+              <option value="4:3">4:3</option>
+              <option value="5:4">5:4 (like the examples)</option>
+              <option value="1:1">1:1 square</option>
+              <option value="4:5">4:5 tall</option>
+            </select>
+          </label>
+          <label>Zoom <input id="clip-zoom" type="range" min="1" max="3" step="0.01" /></label>
+          <label>Move left / right <input id="clip-offx" type="range" min="-1" max="1" step="0.01" /></label>
+          <label>Move up / down <input id="clip-offy" type="range" min="-1" max="1" step="0.01" /></label>
+          <label>Move whole layout up / down <input id="layout-offy" type="range" min="-500" max="500" step="2" /></label>
+        </details>
+
+        <details open>
+          <summary>Hook title</summary>
+          <textarea id="hook-text" rows="2" spellcheck="false"></textarea>
+          <p class="hint">Put *stars* around the word you want in red. Emojis work, e.g. 💀💔😭.</p>
+          <div class="grid3">
+            <label>Text <input id="hook-color" type="color" /></label>
+            <label>Red word <input id="accent-color" type="color" /></label>
+            <label>Background <input id="bg-color" type="color" /></label>
+          </div>
+          <label>Max size <input id="hook-size" type="range" min="50" max="120" step="2" /></label>
+        </details>
+
+        <details open>
+          <summary>Captions <span id="cap-count" class="badge">0</span></summary>
+          <div class="row">
+            <button id="btn-add-cap">+ Add at playhead</button>
+            <button id="btn-import-srt" class="ghost">Import .srt</button>
+          </div>
+          <label>Caption size <input id="cap-size" type="range" min="36" max="90" step="2" /></label>
+          <div id="cap-list" class="list"></div>
+        </details>
+
+        <details open>
+          <summary>Black &amp; white moments <span id="fx-count" class="badge">0</span></summary>
+          <p class="hint">The punchline moment: the clip goes black and white and a bit darker.</p>
+          <button id="btn-add-fx">+ Add from playhead</button>
+          <div id="fx-list" class="list"></div>
+        </details>
+
+        <details open>
+          <summary>Watermark</summary>
+          <label class="check"><input id="wm-enabled" type="checkbox" /> Show watermark</label>
+          <label>Text <input id="wm-text" type="text" /></label>
+          <label>Position
+            <select id="wm-pos">
+              <option value="clip-bottom-left">Clip, bottom left</option>
+              <option value="clip-bottom-right">Clip, bottom right</option>
+              <option value="clip-top-left">Clip, top left</option>
+              <option value="clip-top-right">Clip, top right</option>
+              <option value="frame-bottom-center">Bottom of video, centre</option>
+            </select>
+          </label>
+          <label>Opacity <input id="wm-opacity" type="range" min="0.1" max="1" step="0.05" /></label>
+        </details>
+      </aside>
+    </main>
+
+    <div id="export-modal" class="modal hidden">
+      <div class="card">
+        <h3 id="export-title">Exporting…</h3>
+        <div class="bar"><div id="export-bar"></div></div>
+        <p id="export-msg" class="muted"></p>
+        <div class="row end">
+          <button id="btn-export-show" class="ghost hidden">Show file</button>
+          <button id="btn-export-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
