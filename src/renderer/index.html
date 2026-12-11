@@ -21,6 +21,38 @@
     </header>
 
     <main class="layout">
+      <aside class="library" id="library">
+        <div class="lib-tabs">
+          <button class="tab active" data-kind="meme">Memes <span id="lib-count-meme" class="badge">0</span></button>
+          <button class="tab" data-kind="sound">Sounds <span id="lib-count-sound" class="badge">0</span></button>
+          <button id="lib-menu-btn" class="small ghost" title="Library folder">⋯</button>
+        </div>
+        <div id="lib-menu" class="lib-menu hidden">
+          <div class="muted ellipsis" id="lib-dir"></div>
+          <div class="row">
+            <button id="lib-open-folder" class="small">Open folder</button>
+            <button id="lib-change-folder" class="small">Change folder…</button>
+          </div>
+        </div>
+        <div class="row">
+          <input id="lib-search" type="text" placeholder="Search name or tag…" />
+          <button id="lib-add" class="primary" title="Add files to the library">+ Add</button>
+        </div>
+        <div id="lib-tags" class="chips"></div>
+        <div id="lib-items" class="lib-items"></div>
+        <p id="lib-empty" class="hint lib-empty">Your library is empty. Click <b>+ Add</b> or drop files here. Memes can be videos, GIFs or images. Sounds can be mp3, wav and more.</p>
+        <div id="lib-editor" class="lib-editor hidden">
+          <label>Name <input id="lib-name" type="text" /></label>
+          <label>Tags, separated by commas <input id="lib-tags-input" type="text" placeholder="shock, sad, prayer" /></label>
+          <p class="hint">Tags describe the mood or reaction. The auto edit will use them to pick memes.</p>
+          <div class="row">
+            <button id="lib-place" class="primary">Add at playhead</button>
+            <button id="lib-place-overlay" class="ghost">As see-through</button>
+          </div>
+          <div class="row end"><button id="lib-delete" class="danger">Delete from library</button></div>
+        </div>
+      </aside>
+
       <section class="stage">
         <div class="preview-wrap" id="drop-zone">
           <canvas id="preview" width="1080" height="1920"></canvas>
@@ -95,6 +127,12 @@
           <p class="hint">The punchline moment: the clip goes black and white and a bit darker.</p>
           <button id="btn-add-fx">+ Add from playhead</button>
           <div id="fx-list" class="list"></div>
+        </details>
+
+        <details open>
+          <summary>Memes &amp; sounds <span id="ins-count" class="badge">0</span></summary>
+          <p class="hint">Pick something in the library on the left and press <b>Add at playhead</b>, or drag it onto the video.</p>
+          <div id="ins-list" class="list"></div>
         </details>
 
         <details open>

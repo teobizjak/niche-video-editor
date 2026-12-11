@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { probe } from '../core/ffmpeg.js';
 import { renderProject } from '../core/render.js';
+import { Library, VIDEO_EXT, IMAGE_EXT, AUDIO_EXT } from '../core/library.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win;
@@ -11,9 +12,9 @@ let exportAbort = null;
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1400,
+    width: 1500,
     height: 900,
-    minWidth: 1100,
+    minWidth: 1280,
     minHeight: 700,
     backgroundColor: '#15161a',
     title: 'Niche Video Editor',
@@ -44,6 +45,8 @@ function runSmokeTest() {
         v.currentTime = ${seek};
         await new Promise((r) => v.addEventListener('seeked', r, { once: true }));
         window.__nve.draw();
+        const sel = ${JSON.stringify(process.env.NVE_SMOKE_SCROLL || '')};
+        if (sel) document.querySelector(sel).scrollIntoView();
         return v.readyState;
       })()`);
       await new Promise((r) => setTimeout(r, 500));
@@ -57,6 +60,86 @@ function runSmokeTest() {
     app.quit();
   });
 }
+
+// ---------- settings + library ----------
+
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+let settings = {};
+let library = null;
+
+async function loadSettings() {
+  try {
+    settings = JSON.parse(await fs.readFile(settingsFile(), 'utf8'));
+  } catch {
+    settings = {};
+  }
+  if (!settings.libraryDir) {
+    settings.libraryDir = path.join(app.getPath('documents'), 'Niche Video Editor', 'Library');
+  }
+}
+
+async function saveSettings() {
+  await fs.mkdir(path.dirname(settingsFile()), { recursive: true });
+  await fs.writeFile(settingsFile(), JSON.stringify(settings, null, 2), 'utf8');
+}
+
+async function getLibrary() {
+  if (!library || library.dir !== settings.libraryDir) {
+    library = await new Library(process.env.NVE_LIBRARY_DIR || settings.libraryDir).load();
+  }
+  return library;
+}
+
+function libraryState(lib) {
+  return { dir: lib.dir, items: lib.list(), tags: lib.allTags() };
+}
+
+ipcMain.handle('library:get', async () => libraryState(await getLibrary()));
+
+ipcMain.handle('library:import', async (_e, files, kind) => {
+  const lib = await getLibrary();
+  let list = files;
+  if (!list) {
+    const r = await dialog.showOpenDialog(win, {
+      title: kind === 'sound' ? 'Add sounds' : 'Add memes',
+      properties: ['openFile', 'multiSelections'],
+      filters:
+        kind === 'sound'
+          ? [{ name: 'Sounds', extensions: [...AUDIO_EXT, ...VIDEO_EXT] }]
+          : [{ name: 'Memes (video, gif, image)', extensions: [...VIDEO_EXT, ...IMAGE_EXT] }],
+    });
+    if (r.canceled) return { ...libraryState(lib), added: [], skipped: [] };
+    list = r.filePaths;
+  }
+  const res = await lib.importFiles(list, { kind });
+  return { ...libraryState(lib), ...res };
+});
+
+ipcMain.handle('library:update', async (_e, id, patch) => {
+  const lib = await getLibrary();
+  await lib.update(id, patch);
+  return libraryState(lib);
+});
+
+ipcMain.handle('library:remove', async (_e, id) => {
+  const lib = await getLibrary();
+  await lib.remove(id);
+  return libraryState(lib);
+});
+
+ipcMain.handle('library:choose-dir', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choose library folder',
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: settings.libraryDir,
+  });
+  if (r.canceled || !r.filePaths[0]) return libraryState(await getLibrary());
+  settings.libraryDir = r.filePaths[0];
+  await saveSettings();
+  return libraryState(await getLibrary());
+});
+
+ipcMain.handle('library:open-folder', async () => shell.openPath((await getLibrary()).dir));
 
 const VIDEO_FILTERS = [{ name: 'Videos', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v'] }];
 const PROJECT_FILTERS = [{ name: 'Niche Video project', extensions: ['nve.json', 'json'] }];
@@ -129,5 +212,8 @@ ipcMain.handle('export:cancel', () => {
 
 ipcMain.handle('shell:show', (_e, file) => shell.showItemInFolder(file));
 
-app.whenReady().then(createWindow);
+app.whenReady().then(async () => {
+  await loadSettings();
+  createWindow();
+});
 app.on('window-all-closed', () => app.quit());

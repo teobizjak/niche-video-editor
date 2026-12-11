@@ -7,9 +7,11 @@ Desktop app (Windows first) that turns a found clip into the meme Shorts format:
 - word-style **captions** with a black outline
 - **black & white moments** for the punchline (clip goes grey and a bit darker)
 - an optional **watermark** (you choose the text, position and opacity, or turn it off)
+- a **meme and sound library** you build over time, with tags
+- **memes** that cover the clip or sit on it see-through (black and white by default), and **sound effects**, mixed with the clip audio
 - export as a 1080x1920 MP4 for YouTube Shorts
 
-Coming next (see the plan): meme and sound library, AI auto edit with the Claude API, full timeline editor.
+Coming next (see the plan): AI auto edit with the Claude API, full timeline editor.
 
 ## Get the Windows app
 
@@ -39,13 +41,27 @@ npm start
    You can also import an `.srt` file.
 4. At the punchline, press **+ Add from playhead** under *Black & white moments*.
 5. Turn the watermark on or off and set its text.
-6. **Export MP4**. **Save project** keeps everything so you can come back later.
+6. Add memes and sounds (see below).
+7. **Export MP4**. **Save project** keeps everything so you can come back later.
 
 Space plays and pauses.
 
+### Meme and sound library
+
+The left panel is your library. It lives in `Documents\Niche Video Editor\Library` (change it with the **⋯** button).
+
+- **+ Add** (or drop files on the panel) copies memes (mp4, gif, png, jpg…) or sounds (mp3, wav…) into the library.
+- Click an item to rename it and give it **tags** such as `shock, scream` or `sad, prayer`. The auto edit will use tags to choose memes.
+- Click a tag chip to filter, or search by name or tag. Hover a meme to preview it, press ▶ to hear a sound.
+- **Add at playhead** (or double-click, or drag it onto the video) puts it on the video at the current time.
+  **As see-through** puts a meme on top of the clip half transparent, like a flashback.
+
+On the right, under **Memes & sounds**, set when each one starts, how long it lasts, black and white, see-through amount,
+volume, and whether the clip's own sound is muted while it plays (on by default for memes that have sound).
+
 ## For developers
 
-- `src/core/`: project format, layout/drawing (shared by preview and export), FFmpeg export
+- `src/core/`: project format, layout/drawing (shared by preview and export), FFmpeg export, library
 - `src/main/`: Electron main process and preload
 - `src/renderer/`: editor UI
 - `npm test`: unit tests plus a real end-to-end render

@@ -43,6 +43,7 @@ export function defaultProject() {
     hook: { text: 'Bro took that as a *challenge* 💀💔' },
     captions: [], // { id, start, end, text }
     effects: [], // { id, type: 'bw', start, end, darken }
+    inserts: [], // memes and sounds, see normalizeInsert
     watermark: {
       enabled: false,
       text: '@YourPage',
@@ -76,6 +77,7 @@ export function normalizeProject(input) {
     hook: { ...base.hook, ...(p.hook || {}) },
     captions: Array.isArray(p.captions) ? p.captions : [],
     effects: Array.isArray(p.effects) ? p.effects : [],
+    inserts: Array.isArray(p.inserts) ? p.inserts : [],
     watermark: { ...base.watermark, ...(p.watermark || {}) },
     style: { ...base.style, ...(p.style || {}) },
   };
@@ -98,6 +100,10 @@ export function normalizeProject(input) {
       darken: clamp(num(e.darken, 0.15), 0, 0.8),
     }))
     .sort((a, b) => a.start - b.start);
+  out.inserts = out.inserts
+    .filter((i) => i && (i.kind === 'meme' || i.kind === 'sound') && i.path)
+    .map(normalizeInsert)
+    .sort((a, b) => a.at - b.at);
   if (!(out.clip.aspect in CLIP_ASPECTS)) out.clip.aspect = base.clip.aspect;
   out.clip.zoom = clamp(num(out.clip.zoom, 1), 1, 4);
   out.clip.offsetX = clamp(num(out.clip.offsetX, 0), -1, 1);
@@ -107,6 +113,58 @@ export function normalizeProject(input) {
     out.watermark.position = base.watermark.position;
   }
   return out;
+}
+
+export const INSERT_MODES = ['cover', 'overlay'];
+
+// A meme or sound placed on the video. `at` is in source-clip seconds like
+// captions; `offset` is where to start inside the meme/sound file.
+export function normalizeInsert(i) {
+  const isMeme = i.kind === 'meme';
+  const media = i.media || (isMeme ? 'video' : 'audio');
+  const mediaDuration = num(i.mediaDuration, 0);
+  const maxLen = mediaDuration > 0 ? Math.max(0.1, mediaDuration - num(i.offset, 0)) : 30;
+  return {
+    id: i.id || newId(isMeme ? 'meme' : 'snd'),
+    kind: isMeme ? 'meme' : 'sound',
+    libId: i.libId || null,
+    name: i.name || '',
+    path: i.path,
+    media,
+    mediaDuration,
+    hasAudio: media === 'audio' ? true : Boolean(i.hasAudio),
+    at: Math.max(0, num(i.at, 0)),
+    offset: clamp(num(i.offset, 0), 0, Math.max(0, mediaDuration - 0.1)),
+    duration: clamp(num(i.duration, 1.5), 0.1, maxLen),
+    mode: INSERT_MODES.includes(i.mode) ? i.mode : 'cover',
+    opacity: clamp(num(i.opacity, isMeme && i.mode === 'overlay' ? 0.45 : 1), 0.05, 1),
+    bw: isMeme ? i.bw !== false : false,
+    volume: clamp(num(i.volume, 1), 0, 2),
+    muteClip: isMeme ? i.muteClip !== undefined ? Boolean(i.muteClip) : Boolean(i.hasAudio) && i.mode !== 'overlay' : Boolean(i.muteClip),
+  };
+}
+
+// New insert from a library item, placed at source time `at`.
+export function insertFromLibrary(item, at, mode = 'cover') {
+  const isMeme = item.kind === 'meme';
+  const natural = item.media === 'image' ? 1.2 : item.duration || 1.5;
+  return normalizeInsert({
+    kind: item.kind,
+    libId: item.id,
+    name: item.name,
+    path: item.path,
+    media: item.media,
+    mediaDuration: item.media === 'image' ? 0 : item.duration,
+    hasAudio: item.hasAudio,
+    at,
+    duration: isMeme ? Math.min(natural, 3) : natural,
+    mode,
+    opacity: mode === 'overlay' ? 0.45 : 1,
+  });
+}
+
+export function activeInserts(project, t) {
+  return project.inserts.filter((i) => t >= i.at && t < i.at + i.duration);
 }
 
 // Start and end of the part of the source clip that ends up in the video.

@@ -2,6 +2,8 @@ import {
   OUTPUT,
   defaultProject,
   normalizeProject,
+  insertFromLibrary,
+  activeInserts,
   newId,
   parseSrt,
   trimRange,
@@ -17,6 +19,7 @@ import {
   activeEffect,
   activeCaptions,
 } from '../core/draw.js';
+import { initLibrary, fileUrl } from './library-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $('#preview');
@@ -31,12 +34,6 @@ const captionCache = new Map();
 const emoji = new Map();
 
 // ---------- helpers ----------
-
-function fileUrl(p) {
-  let s = p.replace(/\\/g, '/');
-  if (!s.startsWith('/')) s = '/' + s;
-  return 'file://' + encodeURI(s).replace(/#/g, '%23').replace(/\?/g, '%3F');
-}
 
 function fmt(t) {
   if (!Number.isFinite(t)) t = 0;
@@ -124,6 +121,23 @@ function draw() {
     ctx.fillStyle = '#1a1a1a';
     ctx.fillRect(box.x, box.y, box.w, box.h);
   }
+  syncInserts(t);
+  for (const ins of activeInserts(project, t)) {
+    if (ins.kind !== 'meme') continue;
+    const el = insertMedia.get(ins.id);
+    if (!el) continue;
+    const w = el.videoWidth || el.naturalWidth;
+    const h = el.videoHeight || el.naturalHeight;
+    if (!w || !h || (el.tagName === 'VIDEO' && el.readyState < 2)) continue;
+    const scale = Math.max(box.w / w, box.h / h);
+    const cw = box.w / scale;
+    const ch = box.h / scale;
+    ctx.save();
+    ctx.globalAlpha = ins.mode === 'overlay' || ins.opacity < 1 ? ins.opacity : 1;
+    if (ins.bw) ctx.filter = 'grayscale(1)';
+    ctx.drawImage(el, (w - cw) / 2, (h - ch) / 2, cw, ch, box.x, box.y, box.w, box.h);
+    ctx.restore();
+  }
   for (const cap of activeCaptions(project, t)) {
     if (!cap.text.trim()) continue;
     const img = captionImage(cap);
@@ -135,6 +149,67 @@ function draw() {
   }
   updateTransport();
   highlightActive(t);
+}
+
+// ---------- memes & sounds in the preview ----------
+
+const insertMedia = new Map(); // insert id -> <video>/<img>/<audio>
+
+function mediaFor(ins) {
+  let el = insertMedia.get(ins.id);
+  if (el && el.dataset.src === ins.path) return el;
+  if (el) el.pause && el.pause();
+  if (ins.kind === 'meme' && ins.media === 'image') {
+    el = new Image();
+  } else if (ins.kind === 'meme') {
+    el = document.createElement('video');
+    el.playsInline = true;
+    el.preload = 'auto';
+    el.addEventListener('seeked', () => video.paused && draw());
+    el.addEventListener('loadeddata', () => video.paused && draw());
+  } else {
+    el = new Audio();
+    el.preload = 'auto';
+  }
+  el.dataset.src = ins.path;
+  el.src = fileUrl(ins.path);
+  if (el.tagName === 'IMG') el.onload = () => draw();
+  insertMedia.set(ins.id, el);
+  return el;
+}
+
+function syncInserts(t) {
+  const playing = !video.paused;
+  let muteClip = false;
+  const live = new Set();
+  for (const ins of project.inserts) {
+    live.add(ins.id);
+    const el = mediaFor(ins);
+    if (el.tagName === 'IMG') continue;
+    const active = t >= ins.at && t < ins.at + ins.duration;
+    if (!active) {
+      if (!el.paused) el.pause();
+      continue;
+    }
+    if (ins.muteClip) muteClip = true;
+    el.muted = !(ins.kind === 'sound' || ins.hasAudio) || ins.volume === 0;
+    el.volume = Math.min(1, ins.volume);
+    const target = t - ins.at + ins.offset;
+    if (playing) {
+      if (Math.abs(el.currentTime - target) > 0.25) el.currentTime = target;
+      if (el.paused) el.play().catch(() => {});
+    } else {
+      if (!el.paused) el.pause();
+      if (Math.abs(el.currentTime - target) > 0.04) el.currentTime = target;
+    }
+  }
+  for (const [id, el] of insertMedia) {
+    if (!live.has(id)) {
+      if (el.pause) el.pause();
+      insertMedia.delete(id);
+    }
+  }
+  video.muted = muteClip;
 }
 
 let rafId = null;
@@ -178,7 +253,10 @@ $('#scrub').addEventListener('input', (e) => {
 });
 video.addEventListener('seeked', draw);
 video.addEventListener('loadeddata', draw);
-video.addEventListener('pause', draw);
+video.addEventListener('pause', () => {
+  for (const el of insertMedia.values()) if (el.pause) el.pause();
+  draw();
+});
 document.addEventListener('keydown', (e) => {
   const tag = (e.target.tagName || '').toLowerCase();
   if (e.code === 'Space' && !['input', 'textarea', 'select', 'button'].includes(tag)) {
@@ -246,6 +324,12 @@ drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
 drop.addEventListener('drop', async (e) => {
   e.preventDefault();
   drop.classList.remove('drag');
+  const libId = e.dataTransfer.getData('application/x-nve-item');
+  if (libId) {
+    const item = library.get(libId);
+    if (item) placeFromLibrary(item, 'cover');
+    return;
+  }
   const file = e.dataTransfer.files[0];
   if (!file) return;
   try {
@@ -297,6 +381,7 @@ function syncForm() {
   }
   renderCaptionList();
   renderFxList();
+  renderInsertList();
 }
 
 document.querySelectorAll('[data-set-trim]').forEach((btn) =>
@@ -454,11 +539,119 @@ function highlightActive(t) {
     const cap = project.captions.find((c) => c.id === row.dataset.id);
     row.classList.toggle('active', Boolean(cap && t >= cap.start && t < cap.end));
   });
+  document.querySelectorAll('#ins-list .ins-item').forEach((row) => {
+    const ins = project.inserts.find((i) => i.id === row.dataset.id);
+    row.classList.toggle('active', Boolean(ins && t >= ins.at && t < ins.at + ins.duration));
+  });
   document.querySelectorAll('#fx-list .item').forEach((row) => {
     const fx = project.effects.find((f) => f.id === row.dataset.id);
     row.classList.toggle('active', Boolean(fx && t >= fx.start && t < fx.end));
   });
 }
+
+// ---------- memes & sounds list ----------
+
+function field(labelText, input) {
+  const l = document.createElement('label');
+  l.textContent = labelText;
+  l.append(input);
+  return l;
+}
+
+function checkField(labelText, checked, onChange) {
+  const l = document.createElement('label');
+  l.className = 'check';
+  const c = document.createElement('input');
+  c.type = 'checkbox';
+  c.checked = checked;
+  c.addEventListener('input', () => onChange(c.checked));
+  l.append(c, document.createTextNode(labelText));
+  return l;
+}
+
+function rangeInput(min, max, step, value, onChange) {
+  const r = document.createElement('input');
+  r.type = 'range';
+  r.min = min;
+  r.max = max;
+  r.step = step;
+  r.value = value;
+  r.addEventListener('input', () => onChange(Number(r.value)));
+  return r;
+}
+
+function renderInsertList() {
+  const list = $('#ins-list');
+  list.replaceChildren();
+  $('#ins-count').textContent = project.inserts.length;
+  for (const ins of project.inserts) {
+    const row = document.createElement('div');
+    row.className = 'ins-item';
+    row.dataset.id = ins.id;
+    const head = document.createElement('div');
+    head.className = 'ins-head';
+    const kindEl = document.createElement('span');
+    kindEl.className = 'kind';
+    kindEl.textContent = ins.kind === 'meme' ? '🖼 meme' : '🔊 sound';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = ins.name || ins.path.split(/[\\/]/).pop();
+    name.title = 'Jump here';
+    name.style.cursor = 'pointer';
+    name.addEventListener('click', () => (video.currentTime = Math.max(ins.at, trimRange(project).start)));
+    head.append(
+      kindEl,
+      name,
+      deleteButton(() => {
+        project.inserts = project.inserts.filter((i) => i !== ins);
+        renderInsertList();
+        draw();
+      }),
+    );
+    const grid = document.createElement('div');
+    grid.className = 'ins-grid';
+    grid.append(
+      field('Starts at (s)', timeInput(ins.at, (v) => { ins.at = v; draw(); })),
+      field('Length (s)', timeInput(ins.duration, (v) => { ins.duration = Math.max(0.1, v); draw(); })),
+    );
+    if (ins.kind === 'meme') {
+      const mode = document.createElement('select');
+      mode.innerHTML = '<option value="cover">Covers the clip</option><option value="overlay">See-through</option>';
+      mode.value = ins.mode;
+      mode.addEventListener('input', () => {
+        ins.mode = mode.value;
+        ins.opacity = ins.mode === 'overlay' ? 0.45 : 1;
+        renderInsertList();
+        draw();
+      });
+      grid.append(field('Style', mode));
+      if (ins.mode === 'overlay') {
+        grid.append(field('See-through', rangeInput(0.1, 0.9, 0.05, ins.opacity, (v) => { ins.opacity = v; draw(); })));
+      } else {
+        grid.append(document.createElement('span'));
+      }
+      grid.append(checkField('Black & white', ins.bw, (v) => { ins.bw = v; draw(); }));
+    }
+    if (ins.kind === 'sound' || ins.hasAudio) {
+      grid.append(field('Volume', rangeInput(0, 2, 0.05, ins.volume, (v) => { ins.volume = v; draw(); })));
+    }
+    grid.append(checkField('Mute clip sound', ins.muteClip, (v) => { ins.muteClip = v; draw(); }));
+    row.append(head, grid);
+    list.append(row);
+  }
+}
+
+function placeFromLibrary(item, mode) {
+  if (!project.clip.path) return toast('Open a clip first.');
+  const ins = insertFromLibrary(item, round2(video.currentTime), mode);
+  project.inserts.push(ins);
+  project.inserts.sort((a, b) => a.at - b.at);
+  renderInsertList();
+  draw();
+  toast(`Added "${item.name}" at ${fmt(ins.at)}.`);
+}
+
+const library = initLibrary({ onPlace: placeFromLibrary, toast });
 
 // ---------- project files ----------
 
@@ -552,4 +745,4 @@ await document.fonts.load('800 60px Montserrat');
 await document.fonts.load('700 30px Montserrat');
 syncForm();
 await rebuildLayout();
-window.__nve = { get project() { return project; }, loadClip, setProject, draw };
+window.__nve = { get project() { return project; }, loadClip, setProject, draw, library, placeFromLibrary };

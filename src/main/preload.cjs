@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld('api', {
   exportVideo: (project) => ipcRenderer.invoke('export:start', project),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   showInFolder: (file) => ipcRenderer.invoke('shell:show', file),
+  library: {
+    get: () => ipcRenderer.invoke('library:get'),
+    import: (files, kind) => ipcRenderer.invoke('library:import', files, kind),
+    update: (id, patch) => ipcRenderer.invoke('library:update', id, patch),
+    remove: (id) => ipcRenderer.invoke('library:remove', id),
+    chooseDir: () => ipcRenderer.invoke('library:choose-dir'),
+    openFolder: () => ipcRenderer.invoke('library:open-folder'),
+  },
   onExportProgress: (cb) => {
     const handler = (_e, p) => cb(p);
     ipcRenderer.on('export:progress', handler);
