@@ -30,6 +30,7 @@ export function initAi({ getProject, setProjectData, toast, onCaptions }) {
   }
 
   $('#btn-settings').addEventListener('click', () => openSettings());
+  document.addEventListener('nve:open-settings', (e) => openSettings(e.detail));
   $('#set-close').addEventListener('click', () => settingsModal.classList.add('hidden'));
   $('#link-console').addEventListener('click', (e) => {
     e.preventDefault();

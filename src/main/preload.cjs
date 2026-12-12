@@ -33,6 +33,17 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('ai:progress', handler);
     },
   },
+  trending: {
+    status: () => ipcRenderer.invoke('trending:status'),
+    find: (opts) => ipcRenderer.invoke('trending:find', opts),
+    import: (items) => ipcRenderer.invoke('trending:import', items),
+    cancel: () => ipcRenderer.invoke('trending:cancel'),
+    onProgress: (cb) => {
+      const handler = (_e, p) => cb(p);
+      ipcRenderer.on('trending:progress', handler);
+      return () => ipcRenderer.removeListener('trending:progress', handler);
+    },
+  },
   onExportProgress: (cb) => {
     const handler = (_e, p) => cb(p);
     ipcRenderer.on('export:progress', handler);

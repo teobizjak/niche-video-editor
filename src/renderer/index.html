@@ -39,6 +39,7 @@
         <div class="row">
           <input id="lib-search" type="text" placeholder="Search name or tag…" />
           <button id="lib-add" class="primary" title="Add files to the library">+ Add</button>
+          <button id="lib-trending" class="ai" title="Find and add what's viral right now">🔥 Trending</button>
         </div>
         <div id="lib-tags" class="chips"></div>
         <div id="lib-items" class="lib-items"></div>
@@ -210,6 +211,34 @@
           <button id="ai-undo" class="ghost hidden">Undo auto edit</button>
           <button id="ai-cancel" class="ghost">Close</button>
           <button id="ai-start" class="ai">✨ Start</button>
+        </div>
+      </div>
+    </div>
+
+<div id="trend-modal" class="modal hidden">
+      <div class="card wide">
+        <h3 id="trend-title">🔥 Get trending memes &amp; sounds</h3>
+        <div id="trend-form">
+          <p class="muted">Claude searches the web for the reaction memes and sound effects that are viral right now. You pick which ones you want, and the app downloads a short copy of each from YouTube, trims it, names it and tags it.</p>
+          <div class="grid2">
+            <label>Memes <input id="trend-memes" type="number" min="0" max="20" value="8" /></label>
+            <label>Sounds <input id="trend-sounds" type="number" min="0" max="20" value="8" /></label>
+          </div>
+          <label>Anything specific? (optional)
+            <input id="trend-focus" type="text" placeholder="e.g. sad and dramatic ones, or school clips" />
+          </label>
+          <p class="hint" id="trend-consent">Downloading uses yt-dlp, a free open-source tool. The app downloads it the first time (about 15 MB) and keeps it updated.</p>
+          <p class="hint">Memes and sounds belong to their owners. Posting them can get a copyright claim, so check before you upload.</p>
+        </div>
+        <div id="trend-list" class="hidden">
+          <div class="row"><label class="check"><input id="trend-all" type="checkbox" checked /> Select all</label></div>
+          <div id="trend-items" class="trend-items"></div>
+        </div>
+        <p id="trend-status" class="muted"></p>
+        <div class="row end">
+          <button id="trend-close" class="ghost">Close</button>
+          <button id="trend-find" class="ai">🔥 Find trending</button>
+          <button id="trend-import" class="primary hidden">Download &amp; add</button>
         </div>
       </div>
     </div>

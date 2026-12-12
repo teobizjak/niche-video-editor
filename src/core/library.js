@@ -109,14 +109,17 @@ export class Library {
   async importFiles(files, { kind: forcedKind } = {}) {
     const added = [];
     const skipped = [];
-    for (const src of files) {
-      const kind = forcedKind || kindForFile(src);
+    for (const entry of files) {
+      // An entry is a path, or { path, name, tags, kind, source } from "Get trending".
+      const meta = typeof entry === 'string' ? {} : entry;
+      const src = typeof entry === 'string' ? entry : entry.path;
+      const kind = meta.kind || forcedKind || kindForFile(src);
       if (!kind) {
         skipped.push({ file: src, reason: 'Not a video, image or sound file' });
         continue;
       }
       try {
-        added.push(await this.#importOne(src, kind));
+        added.push(await this.#importOne(src, kind, meta));
       } catch (err) {
         skipped.push({ file: src, reason: err.message });
       }
@@ -125,10 +128,12 @@ export class Library {
     return { added: added.map((i) => this.resolve(i)), skipped };
   }
 
-  async #importOne(src, kind) {
+  async #importOne(src, kind, meta = {}) {
     const id = crypto.randomUUID().slice(0, 8);
     const ext = extOf(src);
-    const { name, tags } = guessNameAndTags(src);
+    const guess = guessNameAndTags(src);
+    const name = meta.name || guess.name;
+    const tags = meta.tags ? normalizeTags(meta.tags) : guess.tags;
     const file = `${id}.${ext}`;
     const dest = path.join(this.mediaDir, file);
     await fs.copyFile(src, dest);
@@ -171,6 +176,7 @@ export class Library {
       hasAudio: Boolean(info.hasAudio),
       thumb,
       addedAt: new Date().toISOString(),
+      ...(meta.source ? { source: meta.source } : {}),
     };
     this.items.unshift(item);
     return item;

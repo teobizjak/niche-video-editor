@@ -8,6 +8,8 @@ import { Library, VIDEO_EXT, IMAGE_EXT, AUDIO_EXT } from '../core/library.js';
 import { planEdit, applyPlan, explainApiError, DEFAULT_MODEL, MODELS } from '../core/autoedit.js';
 import { normalizeProject, trimRange } from '../core/project.js';
 import Anthropic from '@anthropic-ai/sdk';
+import { findTrending, importSuggestion } from '../core/trending.js';
+import { ytdlpStatus, installYtdlp } from '../core/ytdlp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win;
@@ -249,6 +251,76 @@ ipcMain.handle('ai:autoedit', async (_e, raw, notes) => {
     return { error: explainApiError(err) };
   }
 });
+
+// ---------- Get trending ----------
+
+const toolsDir = () => path.join(app.getPath('userData'), 'tools');
+let trendingAbort = null;
+
+ipcMain.handle('trending:status', async () => ({
+  ytdlp: await ytdlpStatus(toolsDir()),
+  consent: Boolean(settings.ytdlpConsent),
+  hasKey: Boolean(getApiKey()),
+}));
+
+ipcMain.handle('trending:find', async (_e, opts) => {
+  try {
+    const lib = await getLibrary();
+    const items = await findTrending({
+      apiKey: getApiKey(),
+      model: settings.model || DEFAULT_MODEL,
+      memes: opts.memes,
+      sounds: opts.sounds,
+      focus: opts.focus,
+      existing: lib.items.map((i) => i.name),
+      onStatus: (text) => win.webContents.send('trending:progress', { text }),
+      baseURL: process.env.NVE_ANTHROPIC_BASE_URL,
+    });
+    return { items };
+  } catch (err) {
+    return { error: explainApiError(err) };
+  }
+});
+
+ipcMain.handle('trending:import', async (_e, items) => {
+  const send = (p) => win.webContents.send('trending:progress', p);
+  try {
+    settings.ytdlpConsent = true;
+    await saveSettings();
+    let st = await ytdlpStatus(toolsDir());
+    if (!st.installed || st.ageDays > 7) {
+      send({ text: st.installed ? 'Updating the download helper…' : 'Downloading the download helper (yt-dlp)…' });
+      try {
+        await installYtdlp(toolsDir(), (p) => send({ text: `Downloading the download helper… ${Math.round(p * 100)}%` }));
+      } catch (err) {
+        if (!st.installed) throw err; // an old copy still works most of the time
+      }
+      st = await ytdlpStatus(toolsDir());
+    }
+    const lib = await getLibrary();
+    const workDir = path.join(app.getPath('temp'), 'nve-trending');
+    trendingAbort = new AbortController();
+    let added = 0;
+    for (const item of items) {
+      if (trendingAbort.signal.aborted) break;
+      send({ id: item.id, state: 'working', text: `Getting "${item.name}"…` });
+      try {
+        await importSuggestion(item, { ytdlp: st.path, library: lib, workDir, signal: trendingAbort.signal });
+        added += 1;
+        send({ id: item.id, state: 'done' });
+      } catch (err) {
+        send({ id: item.id, state: 'failed', error: err.message.slice(0, 200) });
+      }
+    }
+    return { ...libraryState(lib), added };
+  } catch (err) {
+    return { error: err.message };
+  } finally {
+    trendingAbort = null;
+  }
+});
+
+ipcMain.handle('trending:cancel', () => trendingAbort && trendingAbort.abort());
 
 ipcMain.handle('library:get', async () => libraryState(await getLibrary()));
 

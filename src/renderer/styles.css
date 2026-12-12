@@ -175,3 +175,13 @@ button.ai { background: linear-gradient(135deg, #7b5cff, #d14bff); border-color:
 #ai-summary { font-size: 14px; }
 .row { flex-wrap: wrap; }
 .row button { white-space: nowrap; }
+
+#lib-trending { flex: none; white-space: nowrap; }
+.trend-items { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.trend-item { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; background: var(--panel2); border-radius: 6px; padding: 8px; }
+.trend-item input { margin-top: 3px; }
+.trend-item .t-name { font-weight: 600; }
+.trend-item .t-meta { font-size: 11px; color: var(--muted); }
+.trend-item .t-state { font-size: 12px; white-space: nowrap; }
+.trend-item .t-state.failed { color: #ff7d8f; }
+.trend-item .t-state.done { color: #6fd39a; }

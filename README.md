@@ -70,6 +70,12 @@ The left panel is your library. It lives in `Documents\Niche Video Editor\Librar
 - **Add at playhead** (or double-click, or drag it onto the video) puts it on the video at the current time.
   **As see-through** puts a meme on top of the clip half transparent, like a flashback.
 
+**🔥 Trending** fills the library for you: Claude searches the web for the reaction memes and sound effects that are viral
+right now (skipping ones you already have), you tick the ones you want, and the app downloads a short copy of each from YouTube
+with [yt-dlp](https://github.com/yt-dlp/yt-dlp), trims it (sounds start at the first loud moment), and adds it with a name and
+mood tags. yt-dlp is downloaded on first use and refreshed weekly. Each item remembers the YouTube link it came from.
+Memes and sounds belong to their owners, so a posted video can get a copyright claim.
+
 On the right, under **Memes & sounds**, set when each one starts, how long it lasts, black and white, see-through amount,
 volume, and whether the clip's own sound is muted while it plays (on by default for memes that have sound).
 

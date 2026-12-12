@@ -21,6 +21,7 @@ import {
 } from '../core/draw.js';
 import { initLibrary, fileUrl } from './library-ui.js';
 import { initAi } from './ai-ui.js';
+import { initTrending } from './trending-ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $('#preview');
@@ -653,6 +654,12 @@ function placeFromLibrary(item, mode) {
 }
 
 const library = initLibrary({ onPlace: placeFromLibrary, toast });
+
+initTrending({
+  toast,
+  onLibraryChanged: (state) => library.refresh(state),
+  openSettings: (msg) => document.dispatchEvent(new CustomEvent('nve:open-settings', { detail: msg })),
+});
 
 initAi({
   getProject: () => project,
