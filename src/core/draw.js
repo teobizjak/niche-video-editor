@@ -291,8 +291,8 @@ export function drawWatermark(ctx, project, wm, originX, originY) {
 }
 
 // Which black-and-white effect (if any) is active at source time t.
-export function activeEffect(project, t) {
-  return project.effects.find((e) => t >= e.start && t < e.end) || null;
+export function activeEffect(project, t, type = 'bw') {
+  return project.effects.find((e) => e.type === type && t >= e.start && t < e.end) || null;
 }
 
 export function activeCaptions(project, t) {

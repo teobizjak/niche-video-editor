@@ -31,12 +31,16 @@ export const PlanSchema = z.object({
     .object({ start: z.number(), end: z.number() })
     .nullable()
     .describe('The punchline section that turns black and white, in clip seconds. null if none.'),
+  punchIns: z
+    .array(z.object({ start: z.number(), end: z.number(), strength: z.enum(['light', 'medium', 'hard']) }))
+    .describe('Quick zoom punch-ins with a short camera shake, in clip seconds. Zero to two.'),
   memes: z.array(
     z.object({
       libraryId: z.string(),
       at: z.number().describe('Clip second where it starts'),
       duration: z.number().describe('Seconds it stays on screen'),
       style: z.enum(['cover', 'overlay']),
+      pauseClip: z.boolean().describe('Cover memes only: freeze the clip while the meme plays, then carry on'),
       reason: z.string(),
     }),
   ),
@@ -61,6 +65,8 @@ House style (from the page's best videos):
 - At the punchline the clip turns black and white and slightly darker. It usually starts at the exact moment things go wrong or the awkward silence begins, and runs to the end of the clip.
 - Reaction memes from the page's own library are cut in at the punchline or right after a line lands: usually a 0.8 to 2 second "cover" cut, or a 1 to 3 second see-through "overlay" for a flashback or ghost effect. One to three memes per video; often a final reaction meme closes the video. Only use memes and sounds from the library catalog, matched by their tags and names, and only by their exact libraryId. If nothing fits, use none.
 - Sound effects from the library land on the punchline or a reaction (zero to three).
+- A punch-in is a fast zoom with a short shake that hits on the exact punchline word or a shocked face, usually 0.6 to 2 seconds. Use zero to two, "hard" only for the biggest moment.
+- A cover meme can pause the clip (pauseClip true): the clip freezes, the meme plays, then the clip carries on from the same moment. Use it when the reaction should interrupt a line, for example right before someone answers. Overlay memes never pause.
 - All times are in seconds of the original clip. Stay inside the part of the clip that is kept.
 
 Caption mapping: the transcript lists each word as [index] start-end word. Every caption names the first and last word index it covers; captions must not skip or repeat words and must stay in order. If there is no speech, return no captions.`;
@@ -203,6 +209,14 @@ export function applyPlan(rawProject, plan, words, library) {
     const e = inRange(plan.blackAndWhite.end);
     if (e - s >= 0.2) project.effects.push({ id: newId('fx'), type: 'bw', start: s, end: e, darken: 0.15 });
   }
+  const STRENGTH = { light: [1.12, 0.35], medium: [1.25, 0.6], hard: [1.4, 0.9] };
+  for (const z of (plan.punchIns || []).slice(0, 3)) {
+    const s = inRange(z.start);
+    const e = inRange(z.end);
+    if (e - s < 0.2) continue;
+    const [amount, shake] = STRENGTH[z.strength] || STRENGTH.medium;
+    project.effects.push({ id: newId('fx'), type: 'zoom', start: s, end: e, amount, shake });
+  }
 
   const inserts = [];
   const skipped = [];
@@ -213,8 +227,11 @@ export function applyPlan(rawProject, plan, words, library) {
       continue;
     }
     const ins = insertFromLibrary(item, inRange(m.at), m.style === 'overlay' ? 'overlay' : 'cover');
+    const pause = Boolean(m.pauseClip) && ins.mode === 'cover';
     const maxLen = item.media === 'image' ? 4 : item.duration;
-    ins.duration = clamp(m.duration || ins.duration, 0.3, Math.min(maxLen, end - ins.at) || 0.3);
+    // a pausing meme freezes the clip, so it may run past the clip's end
+    ins.duration = clamp(m.duration || ins.duration, 0.3, (pause ? maxLen : Math.min(maxLen, end - ins.at)) || 0.3);
+    if (pause) ins.pauseClip = true;
     inserts.push(ins);
   }
   for (const s of plan.sounds || []) {

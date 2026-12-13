@@ -44,6 +44,10 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('trending:progress', handler);
     },
   },
+  autosave: {
+    save: (project) => ipcRenderer.invoke('autosave:save', project),
+    load: () => ipcRenderer.invoke('autosave:load'),
+  },
   onExportProgress: (cb) => {
     const handler = (_e, p) => cb(p);
     ipcRenderer.on('export:progress', handler);

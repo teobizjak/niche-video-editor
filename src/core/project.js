@@ -57,6 +57,7 @@ export function defaultProject() {
       hookMaxSize: 84,
       captionSize: 54,
       layoutOffsetY: 0, // px, moves banner + clip together
+      captionAnim: 'pop', // 'pop' | 'none'
     },
   };
 }
@@ -94,15 +95,21 @@ export function normalizeProject(input) {
     }))
     .sort((a, b) => a.start - b.start);
   out.effects = out.effects
-    .filter((e) => e && e.type === 'bw')
-    .map((e) => ({
-      id: e.id || newId('fx'),
-      type: 'bw',
-      start: num(e.start, 0),
-      end: Math.max(num(e.end, 0), num(e.start, 0)),
-      darken: clamp(num(e.darken, 0.15), 0, 0.8),
-    }))
+    .filter((e) => e && (e.type === 'bw' || e.type === 'zoom'))
+    .map((e) => {
+      const base = {
+        id: e.id || newId('fx'),
+        type: e.type,
+        start: num(e.start, 0),
+        end: Math.max(num(e.end, 0), num(e.start, 0) + 0.05),
+      };
+      if (e.type === 'zoom') {
+        return { ...base, amount: clamp(num(e.amount, 1.25), 1.02, 1.8), shake: clamp(num(e.shake, 0.6), 0, 1) };
+      }
+      return { ...base, darken: clamp(num(e.darken, 0.15), 0, 0.8) };
+    })
     .sort((a, b) => a.start - b.start);
+  if (!['pop', 'none'].includes(out.style.captionAnim)) out.style.captionAnim = 'pop';
   out.inserts = out.inserts
     .filter((i) => i && (i.kind === 'meme' || i.kind === 'sound') && i.path)
     .map(normalizeInsert)
@@ -143,6 +150,9 @@ export function normalizeInsert(i) {
     opacity: clamp(num(i.opacity, isMeme && i.mode === 'overlay' ? 0.45 : 1), 0.05, 1),
     bw: isMeme ? i.bw !== false : false,
     volume: clamp(num(i.volume, 1), 0, 2),
+    // Cover memes can pause the clip: the clip holds still, the meme plays,
+    // then the clip carries on. The video gets longer by the meme's length.
+    pauseClip: isMeme && i.mode !== 'overlay' ? Boolean(i.pauseClip) : false,
     muteClip: isMeme ? i.muteClip !== undefined ? Boolean(i.muteClip) : Boolean(i.hasAudio) && i.mode !== 'overlay' : Boolean(i.muteClip),
   };
 }

@@ -30,9 +30,11 @@ const plan = {
     { fromWord: 2, toWord: 5, text: 'Welcome to Art Class!' },
   ],
   blackAndWhite: { start: 2.0, end: 99 },
+  punchIns: [{ start: 2.2, end: 3.2, strength: 'hard' }, { start: 3.9, end: 3.95, strength: 'light' }],
   memes: [
-    { libraryId: 'm1', at: 2.5, duration: 5, style: 'cover', reason: 'reaction' },
-    { libraryId: 'nope', at: 1, duration: 1, style: 'cover', reason: 'made up' },
+    { libraryId: 'm1', at: 2.5, duration: 5, style: 'cover', pauseClip: false, reason: 'reaction' },
+    { libraryId: 'm2', at: 1.5, duration: 3, style: 'overlay', pauseClip: true, reason: 'overlay never pauses' },
+    { libraryId: 'nope', at: 1, duration: 1, style: 'cover', pauseClip: false, reason: 'made up' },
   ],
   sounds: [{ libraryId: 's1', at: 2.4, reason: 'punch' }],
   trim: null,
@@ -63,8 +65,12 @@ test('applyPlan: captions take transcript times, unknown ids are dropped, values
   assert.equal(p.captions[1].end, 2.3);
   assert.deepEqual([p.effects[0].start, p.effects[0].end], [2, 4]);
   assert.deepEqual(skipped, ['nope']);
-  const meme = p.inserts.find((i) => i.kind === 'meme');
+  const meme = p.inserts.find((i) => i.libId === 'm1');
   assert.equal(meme.duration, 1.5, 'clamped to the end of the clip');
+  const zooms = p.effects.filter((e) => e.type === 'zoom');
+  assert.equal(zooms.length, 1, 'too-short punch-in dropped');
+  assert.deepEqual([zooms[0].start, zooms[0].end, zooms[0].amount], [2.2, 3.2, 1.4]);
+  assert.ok(!p.inserts.some((i) => i.pauseClip), 'overlay memes never pause the clip');
   assert.equal(p.inserts.filter((i) => i.kind === 'sound').length, 1);
 });
 

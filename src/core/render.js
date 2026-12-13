@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
 import { OUTPUT, normalizeProject, trimRange } from './project.js';
+import { buildTimeMap, zoomExpr, popExpr } from './timeline.js';
 import {
   FONT_FAMILY,
   collectEmoji,
@@ -89,59 +90,96 @@ const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 
 // Builds the ffmpeg arguments. Exported so tests can check the graph.
 export function buildFfmpegArgs(project, overlays, outFile) {
-  const { start, length } = trimRange(project);
+  const tm = buildTimeMap(project);
+  const { start, end } = tm;
+  const L = tm.length;
+  const O = (s) => tm.toOut(s); // source time -> output time
   const { layout } = overlays;
   const box = layout.clipBox;
   const { crop } = layout;
-  const sw = project.clip.width;
-  const sh = project.clip.height;
-  const scaledW = even(Math.max(box.w, sw * crop.scale));
-  const scaledH = even(Math.max(box.h, sh * crop.scale));
+  const fps = OUTPUT.fps;
+  const scaledW = even(Math.max(box.w, project.clip.width * crop.scale));
+  const scaledH = even(Math.max(box.h, project.clip.height * crop.scale));
   const cropX = Math.round(Math.min(Math.max(0, crop.sx * crop.scale), scaledW - box.w));
   const cropY = Math.round(Math.min(Math.max(0, crop.sy * crop.scale), scaledH - box.h));
-  const t = (src) => src - start; // source time -> output time
+  const visible = (a, b) => b > start && a < end;
 
-  const inputs = ['-ss', f3(start), '-t', f3(length), '-i', project.clip.path, '-i', overlays.basePath];
+  const inputs = ['-ss', f3(start), '-t', f3(end - start), '-i', project.clip.path, '-i', overlays.basePath];
   const graph = [];
-  graph.push(`color=c=black:s=${OUTPUT.width}x${OUTPUT.height}:r=${OUTPUT.fps}:d=${f3(length)}[bg]`);
+  graph.push(`color=c=black:s=${OUTPUT.width}x${OUTPUT.height}:r=${fps}:d=${f3(L)}[bg]`);
   graph.push(`[bg][1:v]overlay=0:0:format=auto[b0]`);
 
-  const clipChain = [
-    `fps=${OUTPUT.fps}`,
-    `scale=${scaledW}:${scaledH}:flags=lanczos`,
-    `crop=${box.w}:${box.h}:${cropX}:${cropY}`,
-    'setsar=1',
-  ];
+  // Clip picture: frame it, then hold still wherever a meme pauses it.
+  graph.push(`[0:v]fps=${fps},scale=${scaledW}:${scaledH}:flags=lanczos,crop=${box.w}:${box.h}:${cropX}:${cropY},setsar=1[cv]`);
+  const cuts = [start, ...tm.pauses.map((p) => p.at), end];
+  let clipLabel = 'cv';
+  if (tm.pauses.length) {
+    const n = cuts.length - 1;
+    graph.push(`[cv]split=${n}${Array.from({ length: n }, (_, i) => `[cs${i}]`).join('')}`);
+    const parts = [];
+    for (let i = 0; i < n; i++) {
+      const chain = [`trim=start=${f3(cuts[i] - start)}:end=${f3(cuts[i + 1] - start)}`, 'setpts=PTS-STARTPTS'];
+      if (i < tm.pauses.length) chain.push(`tpad=stop_mode=clone:stop_duration=${f3(tm.pauses[i].duration)}`);
+      graph.push(`[cs${i}]${chain.join(',')}[cp${i}]`);
+      parts.push(`[cp${i}]`);
+    }
+    graph.push(`${parts.join('')}concat=n=${n}:v=1:a=0[cvp]`);
+    clipLabel = 'cvp';
+  }
+
+  // Effects on the clip only (banner stays clean).
+  const fxChain = [];
   for (const fx of project.effects) {
-    if (fx.type !== 'bw' || fx.end <= start || fx.start >= start + length) continue;
-    const en = `between(t,${f3(t(fx.start))},${f3(t(fx.end))})`;
-    clipChain.push(`hue=s=0:enable='${en}'`);
+    if (fx.type !== 'bw' || !visible(fx.start, fx.end)) continue;
+    const en = `between(t,${f3(O(Math.max(fx.start, start)))},${f3(O(Math.min(fx.end, end)))})`;
+    fxChain.push(`hue=s=0:enable='${en}'`);
     if (fx.darken > 0) {
-      clipChain.push(`eq=brightness=${(-fx.darken * 0.6).toFixed(3)}:contrast=${(1 + fx.darken * 0.4).toFixed(3)}:enable='${en}'`);
+      fxChain.push(`eq=brightness=${(-fx.darken * 0.6).toFixed(3)}:contrast=${(1 + fx.darken * 0.4).toFixed(3)}:enable='${en}'`);
     }
   }
-  graph.push(`[0:v]${clipChain.join(',')}[clip]`);
-  graph.push(`[b0][clip]overlay=${box.x}:${box.y}:eof_action=repeat[v0]`);
+  const zooms = project.effects.filter((fx) => fx.type === 'zoom' && visible(fx.start, fx.end));
+  if (zooms.length) {
+    let z = '1';
+    let dx = '0';
+    let dy = '0';
+    for (const fx of [...zooms].reverse()) {
+      const a = O(Math.max(fx.start, start));
+      const b = O(Math.min(fx.end, end));
+      const e = zoomExpr(fx, a);
+      const sub = (x) => x.replace(/T/g, 'it');
+      const on = `between(it,${f3(a)},${f3(b)})`;
+      z = `if(${on},${sub(e.z)},${z})`;
+      dx = `if(${on},${sub(e.dx)},${dx})`;
+      dy = `if(${on},${sub(e.dy)},${dy})`;
+    }
+    fxChain.push(
+      `zoompan=z='${z}':x='(iw-iw/zoom)/2+iw*${dx}':y='(ih-ih/zoom)/2+ih*${dy}':d=1:s=${box.w}x${box.h}:fps=${fps}`,
+    );
+  }
+  if (fxChain.length) {
+    graph.push(`[${clipLabel}]${fxChain.join(',')}[cfx]`);
+    clipLabel = 'cfx';
+  }
+  graph.push(`[b0][${clipLabel}]overlay=${box.x}:${box.y}:eof_action=repeat[v0]`);
 
   let last = 'v0';
   let inputIndex = 2;
-  const end = start + length;
-  const visible = (a, b) => b > start && a < end;
+  const audioInputs = []; // { index, ins, outAt }
 
-  // Memes: cover the clip box (or sit on it see-through), under the captions.
+  // Memes go on top of the clip, under the captions.
   const memes = project.inserts.filter((i) => i.kind === 'meme' && visible(i.at, i.at + i.duration));
-  const audioInputs = []; // { index, ins }
   memes.forEach((m, i) => {
-    const from = Math.max(m.at, start);
-    const skip = from - m.at; // part of the meme cut off by the trim
-    const dur = m.at + m.duration - from;
+    const from = m.pauseClip ? Math.max(m.at, start + 0.05) : Math.max(m.at, start);
+    const skip = m.pauseClip ? 0 : from - m.at;
+    const dur = m.pauseClip ? m.duration : m.at + m.duration - from;
+    const outAt = O(from);
     if (m.media === 'image') {
-      inputs.push('-loop', '1', '-framerate', String(OUTPUT.fps), '-t', f3(dur), '-i', m.path);
+      inputs.push('-loop', '1', '-framerate', String(fps), '-t', f3(dur), '-i', m.path);
     } else {
       inputs.push('-ss', f3(m.offset + skip), '-t', f3(dur), '-i', m.path);
     }
     const chain = [
-      `fps=${OUTPUT.fps}`,
+      `fps=${fps}`,
       `scale=${box.w}:${box.h}:force_original_aspect_ratio=increase:flags=lanczos`,
       `crop=${box.w}:${box.h}`,
       'setsar=1',
@@ -149,22 +187,33 @@ export function buildFfmpegArgs(project, overlays, outFile) {
     if (m.bw) chain.push('hue=s=0');
     chain.push('format=yuva420p');
     if (m.mode === 'overlay' || m.opacity < 1) chain.push(`colorchannelmixer=aa=${m.opacity.toFixed(3)}`);
-    chain.push(`setpts=PTS-STARTPTS+${f3(t(from))}/TB`);
+    chain.push(`setpts=PTS-STARTPTS+${f3(outAt)}/TB`);
     graph.push(`[${inputIndex}:v]${chain.join(',')}[m${i}]`);
-    const en = `between(t,${f3(t(from))},${f3(t(from) + dur - 0.001)})`;
+    const en = `between(t,${f3(outAt)},${f3(outAt + dur - 0.001)})`;
     graph.push(`[${last}][m${i}]overlay=${box.x}:${box.y}:eof_action=pass:enable='${en}'[mv${i}]`);
     last = `mv${i}`;
-    if (m.hasAudio && m.media !== 'image' && m.volume > 0) audioInputs.push({ index: inputIndex, ins: m, from });
+    if (m.hasAudio && m.media !== 'image' && m.volume > 0) audioInputs.push({ index: inputIndex, ins: m, outAt });
     inputIndex += 1;
   });
 
+  // Captions, optionally popping in.
+  const pop = project.style.captionAnim === 'pop';
   overlays.captions.forEach((cap, i) => {
     if (!visible(cap.start, cap.end)) return;
-    inputs.push('-i', cap.file);
-    const en = `between(t,${f3(t(cap.start))},${f3(t(cap.end) - 0.001)})`;
-    const next = `c${i}`;
-    graph.push(`[${last}][${inputIndex}:v]overlay=${cap.box.x}:${cap.box.y}:enable='${en}'[${next}]`);
-    last = next;
+    const a = O(Math.max(cap.start, start));
+    const b = O(Math.min(cap.end, end));
+    const en = `between(t,${f3(a)},${f3(b - 0.001)})`;
+    if (pop) {
+      inputs.push('-loop', '1', '-framerate', String(fps), '-t', f3(b - a + 0.05), '-i', cap.file);
+      graph.push(`[${inputIndex}:v]format=rgba,setpts=PTS-STARTPTS+${f3(a)}/TB,scale=w='max(2,iw*(${popExpr(a)}))':h=-1:eval=frame[cp_${i}]`);
+      const cx = cap.box.x + cap.box.w / 2;
+      const cy = cap.box.y + cap.box.h / 2;
+      graph.push(`[${last}][cp_${i}]overlay=x='${cx.toFixed(1)}-overlay_w/2':y='${cy.toFixed(1)}-overlay_h/2':eof_action=pass:enable='${en}'[c${i}]`);
+    } else {
+      inputs.push('-i', cap.file);
+      graph.push(`[${last}][${inputIndex}:v]overlay=${cap.box.x}:${cap.box.y}:enable='${en}'[c${i}]`);
+    }
+    last = `c${i}`;
     inputIndex += 1;
   });
   if (overlays.watermark) {
@@ -175,30 +224,50 @@ export function buildFfmpegArgs(project, overlays, outFile) {
   }
   graph.push(`[${last}]format=yuv420p[vout]`);
 
-  // Sounds: separate audio inputs.
+  // Sounds.
   for (const snd of project.inserts) {
     if (snd.kind !== 'sound' || snd.volume <= 0 || !visible(snd.at, snd.at + snd.duration)) continue;
     const from = Math.max(snd.at, start);
     const dur = snd.at + snd.duration - from;
     inputs.push('-ss', f3(snd.offset + (from - snd.at)), '-t', f3(dur), '-i', snd.path);
-    audioInputs.push({ index: inputIndex, ins: snd, from });
+    audioInputs.push({ index: inputIndex, ins: snd, outAt: O(from) });
     inputIndex += 1;
   }
 
-  // Audio mix: silence bed + clip audio (muted under loud memes) + memes + sounds.
+  // Audio: silence bed + clip audio (silent during pauses, muted under loud
+  // memes) + memes + sounds.
   const mix = ['[sil]'];
-  graph.push(`anullsrc=r=48000:cl=stereo,atrim=0:${f3(length)}[sil]`);
+  graph.push(`anullsrc=r=48000:cl=stereo,atrim=0:${f3(L)}[sil]`);
   if (project.clip.hasAudio) {
-    const chain = ['aresample=48000', 'aformat=channel_layouts=stereo'];
-    for (const ins of project.inserts) {
-      if (!ins.muteClip || !visible(ins.at, ins.at + ins.duration)) continue;
-      chain.push(`volume=0:enable='between(t,${f3(t(Math.max(ins.at, start)))},${f3(t(ins.at + ins.duration))})'`);
+    graph.push(`[0:a]aresample=48000,aformat=channel_layouts=stereo[ca]`);
+    let audioLabel = 'ca';
+    if (tm.pauses.length) {
+      const n = cuts.length - 1;
+      graph.push(`[ca]asplit=${n}${Array.from({ length: n }, (_, i) => `[as${i}]`).join('')}`);
+      const parts = [];
+      for (let i = 0; i < n; i++) {
+        const chain = [`atrim=start=${f3(cuts[i] - start)}:end=${f3(cuts[i + 1] - start)}`, 'asetpts=PTS-STARTPTS'];
+        if (i < tm.pauses.length) chain.push(`apad=pad_dur=${f3(tm.pauses[i].duration)}`);
+        graph.push(`[as${i}]${chain.join(',')}[ap${i}]`);
+        parts.push(`[ap${i}]`);
+      }
+      graph.push(`${parts.join('')}concat=n=${n}:v=0:a=1[cap]`);
+      audioLabel = 'cap';
     }
-    graph.push(`[0:a]${chain.join(',')}[aclip]`);
-    mix.push('[aclip]');
+    const mutes = [];
+    for (const ins of project.inserts) {
+      if (!ins.muteClip || ins.pauseClip || !visible(ins.at, ins.at + ins.duration)) continue;
+      const a = O(Math.max(ins.at, start));
+      mutes.push(`volume=0:enable='between(t,${f3(a)},${f3(a + ins.duration)})'`);
+    }
+    if (mutes.length) {
+      graph.push(`[${audioLabel}]${mutes.join(',')}[cam]`);
+      audioLabel = 'cam';
+    }
+    mix.push(`[${audioLabel}]`);
   }
-  audioInputs.forEach(({ index, ins, from }, i) => {
-    const delay = Math.round(t(from) * 1000);
+  audioInputs.forEach(({ index, ins, outAt }, i) => {
+    const delay = Math.round(outAt * 1000);
     graph.push(
       `[${index}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${ins.volume.toFixed(3)},adelay=${delay}:all=1[ax${i}]`,
     );
@@ -211,9 +280,9 @@ export function buildFfmpegArgs(project, overlays, outFile) {
     ...inputs,
     '-filter_complex', graph.join(';'),
     '-map', '[vout]', '-map', '[aout]',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-r', String(OUTPUT.fps),
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-r', String(fps),
     '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
-    '-t', f3(length),
+    '-t', f3(L),
     '-movflags', '+faststart',
     outFile,
   ];
@@ -232,8 +301,8 @@ export async function renderProject(rawProject, outFile, { onProgress, signal } 
       throw new Error(`Missing ${ins.kind} file "${ins.name || ins.path}". Was it deleted from the library?`);
     }
   }
-  const { length } = trimRange(project);
-  if (length <= 0) throw new Error('The trimmed clip is empty. Check the trim start and end.');
+  if (trimRange(project).length <= 0) throw new Error('The trimmed clip is empty. Check the trim start and end.');
+  const { length } = buildTimeMap(project);
 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nve-'));
   try {

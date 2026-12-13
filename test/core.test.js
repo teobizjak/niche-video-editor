@@ -36,7 +36,7 @@ test('normalize fills defaults and clamps', () => {
   const p = normalizeProject({ clip: { zoom: 99, aspect: 'nope' }, effects: [{ type: 'bw', start: 2, end: 1 }] });
   assert.equal(p.clip.zoom, 4);
   assert.equal(p.clip.aspect, '5:4');
-  assert.equal(p.effects[0].end, 2);
+  assert.equal(p.effects[0].end, 2.05, 'an effect is at least 0.05 s long');
   assert.equal(p.watermark.enabled, false);
 });
 

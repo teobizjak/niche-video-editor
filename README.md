@@ -42,12 +42,33 @@ npm start
 2. Type the hook. Put `*stars*` around the word that should be red: `Bro took that as a *challenge* 💀💔`.
 3. Play the clip and press **+ Add at playhead** to add captions, then type the text and fix the start and end times.
    You can also import an `.srt` file.
-4. At the punchline, press **+ Add from playhead** under *Black & white moments*.
+4. At the punchline, use *Punchline effects*: **+ Black & white** and **+ Punch-in** (a fast zoom with a short shake).
 5. Turn the watermark on or off and set its text.
 6. Add memes and sounds (see below).
 7. **Export MP4**. **Save project** keeps everything so you can come back later.
 
 Space plays and pauses.
+
+### Timeline
+
+Under the preview, every caption, effect, meme and sound is a block on its own row.
+
+- Drag a block to move it, or drag its left or right edge to make it shorter or longer. Blocks snap to the playhead and to other blocks (hold **Alt** to turn snapping off).
+- Drag the ends of the *Clip* block to trim the clip.
+- Click an empty spot or the ruler to move the playhead. **Ctrl + mouse wheel** zooms.
+- Double-click a caption to change its text. **S** splits the caption at the playhead. **Delete** removes the selected block.
+
+### Undo and autosave
+
+**Ctrl+Z** undoes and **Ctrl+Shift+Z** or **Ctrl+Y** redoes (or use the ↶ ↷ buttons). The app saves your work in the background, so after a crash or restart it opens where you left off. **New** starts over.
+
+### Livelier punchlines
+
+- **Punch-in:** a quick zoom with a camera shake. Set how far it zooms and how hard it shakes.
+- **Captions pop in:** each caption pops in with a small bounce (on by default, turn it off under *Captions*).
+- **Pause the clip:** tick it on a cover meme and the clip freezes while the meme plays, then carries on from the same moment. The video gets longer by the meme's length.
+
+Auto edit can use all three.
 
 ### Auto edit (AI)
 

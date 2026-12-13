@@ -20,8 +20,11 @@ import {
   activeCaptions,
 } from '../core/draw.js';
 import { initLibrary, fileUrl } from './library-ui.js';
+import { zoomState, popScale } from '../core/timeline.js';
 import { initAi } from './ai-ui.js';
 import { initTrending } from './trending-ui.js';
+import { initHistory, loadAutosave } from './history.js';
+import { initTimeline } from './timeline.js';
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $('#preview');
@@ -29,6 +32,7 @@ const ctx = canvas.getContext('2d');
 const video = $('#video');
 
 let project = defaultProject();
+let history = null;
 let projectPath = null;
 let layout = null;
 let baseCanvas = null;
@@ -104,46 +108,73 @@ function captionImage(cap) {
   return entry;
 }
 
+function memeFrameSize(el) {
+  const w = el.videoWidth || el.naturalWidth;
+  const h = el.videoHeight || el.naturalHeight;
+  if (!w || !h || (el.tagName === 'VIDEO' && el.readyState < 2)) return null;
+  return { w, h };
+}
+
+// Is this meme on screen at source time t?
+function memeVisible(ins, t) {
+  if (ins.pauseClip) {
+    if (pauseState) return pauseState.ins.id === ins.id;
+    return !isPlaying() && Math.abs(t - ins.at) < 0.02;
+  }
+  return t >= ins.at && t < ins.at + ins.duration;
+}
+
 function draw() {
   if (!layout) return;
   ctx.drawImage(baseCanvas, 0, 0);
   const t = video.currentTime || 0;
   const box = layout.clipBox;
   if (project.clip.path && video.readyState >= 2) {
-    const { crop } = layout;
-    const fx = activeEffect(project, t);
+    let { sx, sy, sw, sh } = layout.crop;
+    const zfx = activeEffect(project, t, 'zoom');
+    if (zfx) {
+      const zs = zoomState(zfx, t - zfx.start);
+      const nw = sw / zs.z;
+      const nh = sh / zs.z;
+      sx += (sw - nw) / 2 + zs.dx * sw;
+      sy += (sh - nh) / 2 + zs.dy * sh;
+      sw = nw;
+      sh = nh;
+    }
+    const fx = activeEffect(project, t, 'bw');
     ctx.save();
     if (fx) {
       const d = fx.darken;
       ctx.filter = `grayscale(1) brightness(${1 - d * 0.6}) contrast(${1 + d * 0.4})`;
     }
-    ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, box.x, box.y, box.w, box.h);
+    ctx.drawImage(video, sx, sy, sw, sh, box.x, box.y, box.w, box.h);
     ctx.restore();
   } else {
     ctx.fillStyle = '#1a1a1a';
     ctx.fillRect(box.x, box.y, box.w, box.h);
   }
   syncInserts(t);
-  for (const ins of activeInserts(project, t)) {
-    if (ins.kind !== 'meme') continue;
+  for (const ins of project.inserts) {
+    if (ins.kind !== 'meme' || !memeVisible(ins, t)) continue;
     const el = insertMedia.get(ins.id);
-    if (!el) continue;
-    const w = el.videoWidth || el.naturalWidth;
-    const h = el.videoHeight || el.naturalHeight;
-    if (!w || !h || (el.tagName === 'VIDEO' && el.readyState < 2)) continue;
-    const scale = Math.max(box.w / w, box.h / h);
+    const size = el && memeFrameSize(el);
+    if (!size) continue;
+    const scale = Math.max(box.w / size.w, box.h / size.h);
     const cw = box.w / scale;
     const ch = box.h / scale;
     ctx.save();
     ctx.globalAlpha = ins.mode === 'overlay' || ins.opacity < 1 ? ins.opacity : 1;
     if (ins.bw) ctx.filter = 'grayscale(1)';
-    ctx.drawImage(el, (w - cw) / 2, (h - ch) / 2, cw, ch, box.x, box.y, box.w, box.h);
+    ctx.drawImage(el, (size.w - cw) / 2, (size.h - ch) / 2, cw, ch, box.x, box.y, box.w, box.h);
     ctx.restore();
   }
   for (const cap of activeCaptions(project, t)) {
     if (!cap.text.trim()) continue;
     const img = captionImage(cap);
-    ctx.drawImage(img.canvas, img.box.x, img.box.y);
+    const k = project.style.captionAnim === 'pop' ? popScale(t - cap.start) : 1;
+    const w = img.box.w * k;
+    const h = img.box.h * k;
+    ctx.drawImage(img.canvas, img.box.x + (img.box.w - w) / 2, img.box.y + (img.box.h - h) / 2, w, h);
   }
   if (project.watermark.enabled && project.watermark.text.trim()) {
     const wm = layoutWatermark(ctx, project, layout);
@@ -151,11 +182,22 @@ function draw() {
   }
   updateTransport();
   highlightActive(t);
+  if (window.__timeline) {
+    window.__timeline.sync();
+    window.__timeline.playhead(t);
+  }
 }
 
 // ---------- memes & sounds in the preview ----------
 
 const insertMedia = new Map(); // insert id -> <video>/<img>/<audio>
+let pauseState = null; // { ins, t0 } while a meme is pausing the clip
+let internalPause = false;
+let lastT = 0;
+
+function isPlaying() {
+  return !video.paused || Boolean(pauseState);
+}
 
 function mediaFor(ins) {
   let el = insertMedia.get(ins.id);
@@ -167,8 +209,8 @@ function mediaFor(ins) {
     el = document.createElement('video');
     el.playsInline = true;
     el.preload = 'auto';
-    el.addEventListener('seeked', () => video.paused && draw());
-    el.addEventListener('loadeddata', () => video.paused && draw());
+    el.addEventListener('seeked', () => !isPlaying() && draw());
+    el.addEventListener('loadeddata', () => !isPlaying() && draw());
   } else {
     el = new Audio();
     el.preload = 'auto';
@@ -181,22 +223,32 @@ function mediaFor(ins) {
 }
 
 function syncInserts(t) {
-  const playing = !video.paused;
   let muteClip = false;
   const live = new Set();
   for (const ins of project.inserts) {
     live.add(ins.id);
     const el = mediaFor(ins);
     if (el.tagName === 'IMG') continue;
-    const active = t >= ins.at && t < ins.at + ins.duration;
+    let active;
+    let target;
+    let playing;
+    if (ins.pauseClip) {
+      active = memeVisible(ins, t);
+      const elapsed = pauseState && pauseState.ins.id === ins.id ? (performance.now() - pauseState.t0) / 1000 : 0;
+      target = ins.offset + elapsed;
+      playing = Boolean(pauseState);
+    } else {
+      active = t >= ins.at && t < ins.at + ins.duration;
+      target = t - ins.at + ins.offset;
+      playing = !video.paused;
+    }
     if (!active) {
       if (!el.paused) el.pause();
       continue;
     }
-    if (ins.muteClip) muteClip = true;
+    if (ins.muteClip && !ins.pauseClip) muteClip = true;
     el.muted = !(ins.kind === 'sound' || ins.hasAudio) || ins.volume === 0;
     el.volume = Math.min(1, ins.volume);
-    const target = t - ins.at + ins.offset;
     if (playing) {
       if (Math.abs(el.currentTime - target) > 0.25) el.currentTime = target;
       if (el.paused) el.play().catch(() => {});
@@ -217,12 +269,33 @@ function syncInserts(t) {
 let rafId = null;
 function loop() {
   const { start, end } = trimRange(project);
-  if (video.currentTime >= end - 0.02) {
-    video.pause();
-    video.currentTime = start;
+  if (pauseState) {
+    if ((performance.now() - pauseState.t0) / 1000 >= pauseState.ins.duration) {
+      pauseState = null;
+      video.play();
+    }
+  } else if (!video.paused) {
+    const t = video.currentTime;
+    const hit = project.inserts.find(
+      (i) => i.kind === 'meme' && i.pauseClip && i.at > lastT && i.at <= t + 0.02 && i.at >= start && i.at < end,
+    );
+    if (hit) {
+      internalPause = true;
+      video.pause();
+      video.currentTime = hit.at;
+      pauseState = { ins: hit, t0: performance.now() };
+      lastT = hit.at;
+      draw();
+      rafId = requestAnimationFrame(loop);
+      return;
+    } else if (t >= end - 0.02) {
+      video.pause();
+      video.currentTime = start;
+    }
+    lastT = t;
   }
   draw();
-  rafId = video.paused ? null : requestAnimationFrame(loop);
+  rafId = isPlaying() ? requestAnimationFrame(loop) : null;
 }
 
 // ---------- transport ----------
@@ -234,18 +307,21 @@ function updateTransport() {
   scrub.max = end || 1;
   if (document.activeElement !== scrub) scrub.value = video.currentTime;
   $('#time').textContent = `${fmt(video.currentTime - start)} / ${fmt(end - start)}`;
-  $('#btn-play').textContent = video.paused ? '▶' : '❚❚';
+  $('#btn-play').textContent = isPlaying() ? '❚❚' : '▶';
 }
 
 function togglePlay() {
   if (!project.clip.path) return;
-  if (video.paused) {
+  if (!isPlaying()) {
     const { start, end } = trimRange(project);
     if (video.currentTime < start || video.currentTime >= end - 0.05) video.currentTime = start;
+    lastT = video.currentTime - 0.001;
     video.play();
     if (!rafId) rafId = requestAnimationFrame(loop);
   } else {
+    pauseState = null;
     video.pause();
+    draw();
   }
 }
 
@@ -256,6 +332,10 @@ $('#scrub').addEventListener('input', (e) => {
 video.addEventListener('seeked', draw);
 video.addEventListener('loadeddata', draw);
 video.addEventListener('pause', () => {
+  if (internalPause) {
+    internalPause = false;
+    return;
+  }
   for (const el of insertMedia.values()) if (el.pause) el.pause();
   draw();
 });
@@ -358,6 +438,7 @@ const bindings = [
   ['#bg-color', () => project.style.background, (v) => (project.style.background = v), true],
   ['#hook-size', () => project.style.hookMaxSize, (v) => (project.style.hookMaxSize = +v), true],
   ['#cap-size', () => project.style.captionSize, (v) => (project.style.captionSize = +v), true],
+  ['#cap-pop', () => project.style.captionAnim === 'pop', (v) => (project.style.captionAnim = v ? 'pop' : 'none'), false],
   ['#wm-enabled', () => project.watermark.enabled, (v) => (project.watermark.enabled = v), false],
   ['#wm-text', () => project.watermark.text, (v) => (project.watermark.text = v), false],
   ['#wm-pos', () => project.watermark.position, (v) => (project.watermark.position = v), false],
@@ -496,32 +577,32 @@ function renderFxList() {
     const row = document.createElement('div');
     row.className = 'item fx-item';
     row.dataset.id = fx.id;
-    const darken = document.createElement('input');
-    darken.type = 'range';
-    darken.min = '0';
-    darken.max = '0.6';
-    darken.step = '0.01';
-    darken.value = fx.darken;
-    darken.title = 'How much darker';
-    darken.addEventListener('input', () => {
-      fx.darken = Number(darken.value);
-      draw();
-    });
+    const label = document.createElement('span');
+    label.className = 'fx-kind';
+    label.textContent = fx.type === 'zoom' ? '🔍 Punch-in' : '⬛ B&W';
+    const controls = document.createElement('div');
+    controls.className = 'fx-controls';
+    if (fx.type === 'zoom') {
+      const amount = rangeInput(1.05, 1.6, 0.01, fx.amount, (v) => { fx.amount = v; draw(); });
+      amount.title = 'How far it zooms in';
+      const shake = rangeInput(0, 1, 0.05, fx.shake, (v) => { fx.shake = v; draw(); });
+      shake.title = 'How much it shakes';
+      controls.append(field('Zoom', amount), field('Shake', shake));
+    } else {
+      const darken = rangeInput(0, 0.6, 0.01, fx.darken, (v) => { fx.darken = v; draw(); });
+      darken.title = 'How much darker';
+      controls.append(field('Darker', darken));
+    }
     row.append(
-      timeInput(fx.start, (v) => {
-        fx.start = v;
-        draw();
-      }),
-      timeInput(fx.end, (v) => {
-        fx.end = v;
-        draw();
-      }),
-      darken,
+      timeInput(fx.start, (v) => { fx.start = v; draw(); }),
+      timeInput(fx.end, (v) => { fx.end = v; draw(); }),
+      label,
       deleteButton(() => {
         project.effects = project.effects.filter((f) => f !== fx);
         renderFxList();
         draw();
       }),
+      controls,
     );
     list.append(row);
   }
@@ -531,6 +612,15 @@ $('#btn-add-fx').addEventListener('click', () => {
   const t = round2(video.currentTime);
   const end = round2(trimRange(project).end || t + 3);
   project.effects.push({ id: newId('fx'), type: 'bw', start: t, end: Math.max(end, t + 0.5), darken: 0.15 });
+  project.effects.sort((a, b) => a.start - b.start);
+  renderFxList();
+  draw();
+});
+
+$('#btn-add-zoom').addEventListener('click', () => {
+  const t = round2(video.currentTime);
+  const end = round2(Math.min(t + 1.5, trimRange(project).end || t + 1.5));
+  project.effects.push({ id: newId('fx'), type: 'zoom', start: t, end: Math.max(end, t + 0.3), amount: 1.25, shake: 0.6 });
   project.effects.sort((a, b) => a.start - b.start);
   renderFxList();
   draw();
@@ -623,6 +713,7 @@ function renderInsertList() {
       mode.addEventListener('input', () => {
         ins.mode = mode.value;
         ins.opacity = ins.mode === 'overlay' ? 0.45 : 1;
+        if (ins.mode === 'overlay') ins.pauseClip = false;
         renderInsertList();
         draw();
       });
@@ -633,6 +724,9 @@ function renderInsertList() {
         grid.append(document.createElement('span'));
       }
       grid.append(checkField('Black & white', ins.bw, (v) => { ins.bw = v; draw(); }));
+      if (ins.mode !== 'overlay') {
+        grid.append(checkField('Pause the clip', ins.pauseClip, (v) => { ins.pauseClip = v; draw(); }));
+      }
     }
     if (ins.kind === 'sound' || ins.hasAudio) {
       grid.append(field('Volume', rangeInput(0, 2, 0.05, ins.volume, (v) => { ins.volume = v; draw(); })));
@@ -664,8 +758,7 @@ initTrending({
 initAi({
   getProject: () => project,
   setProjectData: async (p) => {
-    const keepPath = projectPath;
-    await setProject(p, keepPath);
+    await setProject(p, projectPath, { keepHistory: true });
   },
   toast,
   onCaptions: (caps) => {
@@ -677,7 +770,19 @@ initAi({
 
 // ---------- project files ----------
 
-async function setProject(p, path) {
+// Used by undo/redo: same as setProject but keeps the video loaded when the
+// clip did not change, so undo is instant.
+async function restoreProject(p) {
+  const samePath = normalizeProject(p).clip.path === project.clip.path;
+  if (!samePath) return setProject(p, projectPath, { keepHistory: true });
+  const t = video.currentTime;
+  project = normalizeProject(p);
+  syncForm();
+  await rebuildLayout();
+  video.currentTime = t;
+}
+
+async function setProject(p, path, { keepHistory = false } = {}) {
   video.pause();
   project = normalizeProject(p);
   projectPath = path;
@@ -697,6 +802,7 @@ async function setProject(p, path) {
   await setVideoSource();
   syncForm();
   await rebuildLayout();
+  if (!keepHistory && history) history.reset();
 }
 
 $('#btn-new').addEventListener('click', () => setProject(defaultProject(), null));
@@ -767,4 +873,59 @@ await document.fonts.load('800 60px Montserrat');
 await document.fonts.load('700 30px Montserrat');
 syncForm();
 await rebuildLayout();
-window.__nve = { get project() { return project; }, loadClip, setProject, draw, library, placeFromLibrary };
+history = initHistory({ getProject: () => project, restore: restoreProject, toast });
+window.__timeline = initTimeline({
+  root: $('#timeline'),
+  getProject: () => project,
+  getTime: () => video.currentTime || 0,
+  seek: (t) => {
+    if (!project.clip.path) return;
+    video.currentTime = t;
+    draw();
+  },
+  onLive: () => draw(),
+  onCommit: () => {
+    sortCaptions();
+    renderCaptionList();
+    renderFxList();
+    renderInsertList();
+    draw();
+    document.dispatchEvent(new CustomEvent('nve:changed'));
+  },
+  onDelete: (kind, obj) => {
+    if (kind === 'caption') project.captions = project.captions.filter((c) => c !== obj);
+    else if (kind === 'effect') project.effects = project.effects.filter((e) => e !== obj);
+    else if (kind === 'insert') project.inserts = project.inserts.filter((i) => i !== obj);
+    syncForm();
+    draw();
+    document.dispatchEvent(new CustomEvent('nve:changed'));
+  },
+  onSplit: (cap, t) => {
+    const words = cap.text.trim().split(/\s+/);
+    const frac = (t - cap.start) / (cap.end - cap.start);
+    const cut = Math.min(words.length - 1, Math.max(1, Math.round(words.length * frac)));
+    const a = words.length > 1 ? words.slice(0, cut).join(' ') : cap.text;
+    const b = words.length > 1 ? words.slice(cut).join(' ') : cap.text;
+    const second = { id: newId('cap'), start: round2(t), end: cap.end, text: b };
+    cap.end = round2(t);
+    cap.text = a;
+    project.captions.push(second);
+    sortCaptions();
+    renderCaptionList();
+    draw();
+    document.dispatchEvent(new CustomEvent('nve:changed'));
+  },
+  onEditCaption: (cap, text) => {
+    cap.text = text;
+    renderCaptionList();
+    draw();
+    document.dispatchEvent(new CustomEvent('nve:changed'));
+  },
+});
+const saved = await loadAutosave();
+if (saved && saved.project && saved.project.clip && saved.project.clip.path) {
+  await setProject(saved.project, null);
+  toast('Restored your last session. Press New to start over.');
+}
+history.reset();
+window.__nve = { get project() { return project; }, loadClip, setProject, draw, library, placeFromLibrary, get history() { return history; }, timeline: window.__timeline };

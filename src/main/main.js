@@ -438,6 +438,23 @@ ipcMain.handle('export:cancel', () => {
   if (exportAbort) exportAbort.abort();
 });
 
+// ---------- autosave ----------
+const autosaveFile = () => path.join(app.getPath('userData'), 'autosave.nve.json');
+
+ipcMain.handle('autosave:save', async (_e, project) => {
+  const file = autosaveFile();
+  await fs.writeFile(`${file}.tmp`, JSON.stringify({ savedAt: new Date().toISOString(), project }), 'utf8');
+  await fs.rename(`${file}.tmp`, file);
+});
+
+ipcMain.handle('autosave:load', async () => {
+  try {
+    return JSON.parse(await fs.readFile(autosaveFile(), 'utf8'));
+  } catch {
+    return null;
+  }
+});
+
 ipcMain.handle('shell:show', (_e, file) => shell.showItemInFolder(file));
 ipcMain.handle('shell:console', () => shell.openExternal('https://console.anthropic.com/settings/keys'));
 
