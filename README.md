@@ -49,6 +49,17 @@ npm start
 
 Space plays and pauses.
 
+### Style presets
+
+A preset is a saved look: banner and text colors, text sizes, caption style, watermark and clip shape. Your clip, captions, hook text and memes are never touched.
+
+- Pick a preset from the list at the top of the right panel to apply it. Ctrl+Z undoes it.
+- **Save as new…** saves the current look under a name. If you tweak a preset's look, **Save changes** updates it (a "• changed" mark shows when the video no longer matches).
+- **★ Use for new projects** makes every new project start with that look.
+- **Export…** saves a preset as a `.nvestyle` file you can send to someone, and **Import…** adds it on their PC.
+
+Three built-in presets are included: Classic (white banner), Dark banner, and Big captions, no pop.
+
 ### Timeline
 
 Under the preview, every caption, effect, meme and sound is a block on its own row.

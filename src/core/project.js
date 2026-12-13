@@ -81,6 +81,7 @@ export function normalizeProject(input) {
     inserts: Array.isArray(p.inserts) ? p.inserts : [],
     watermark: { ...base.watermark, ...(p.watermark || {}) },
     style: { ...base.style, ...(p.style || {}) },
+    presetId: typeof p.presetId === 'string' && p.presetId ? p.presetId : null,
     // Last transcription, reused by the auto edit if the clip and trim match.
     transcript: p.transcript && Array.isArray(p.transcript.words) ? p.transcript : null,
     ai: p.ai && typeof p.ai === 'object' ? { notes: String(p.ai.notes || ''), summary: String(p.ai.summary || '') } : { notes: '', summary: '' },

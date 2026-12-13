@@ -25,6 +25,8 @@ import { initAi } from './ai-ui.js';
 import { initTrending } from './trending-ui.js';
 import { initHistory, loadAutosave } from './history.js';
 import { initTimeline } from './timeline.js';
+import { initPresets } from './presets-ui.js';
+import { applyPreset } from '../core/presets.js';
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $('#preview');
@@ -33,6 +35,7 @@ const video = $('#video');
 
 let project = defaultProject();
 let history = null;
+let presets = null;
 let projectPath = null;
 let layout = null;
 let baseCanvas = null;
@@ -780,6 +783,7 @@ async function restoreProject(p) {
   syncForm();
   await rebuildLayout();
   video.currentTime = t;
+  document.dispatchEvent(new CustomEvent("nve:project-loaded"));
 }
 
 async function setProject(p, path, { keepHistory = false } = {}) {
@@ -803,9 +807,20 @@ async function setProject(p, path, { keepHistory = false } = {}) {
   syncForm();
   await rebuildLayout();
   if (!keepHistory && history) history.reset();
+  document.dispatchEvent(new CustomEvent('nve:project-loaded'));
 }
 
-$('#btn-new').addEventListener('click', () => setProject(defaultProject(), null));
+// A new project starts with the look of the preset marked ★.
+function freshProject() {
+  const base = defaultProject();
+  if (!presets) return base;
+  const preset = presets.defaultPreset();
+  const p = applyPreset(base, preset);
+  p.presetId = preset.id;
+  return p;
+}
+
+$('#btn-new').addEventListener('click', () => setProject(freshProject(), null));
 
 $('#btn-open').addEventListener('click', async () => {
   try {
@@ -874,6 +889,19 @@ await document.fonts.load('700 30px Montserrat');
 syncForm();
 await rebuildLayout();
 history = initHistory({ getProject: () => project, restore: restoreProject, toast });
+presets = await initPresets({
+  getProject: () => project,
+  toast,
+  applyLook: (next) => {
+    project.style = next.style;
+    project.watermark = next.watermark;
+    project.clip.aspect = next.clip.aspect;
+    project.presetId = next.presetId;
+    syncForm();
+    rebuildLayout();
+    document.dispatchEvent(new CustomEvent('nve:changed'));
+  },
+});
 window.__timeline = initTimeline({
   root: $('#timeline'),
   getProject: () => project,
@@ -926,6 +954,8 @@ const saved = await loadAutosave();
 if (saved && saved.project && saved.project.clip && saved.project.clip.path) {
   await setProject(saved.project, null);
   toast('Restored your last session. Press New to start over.');
+} else {
+  await setProject(freshProject(), null);
 }
 history.reset();
-window.__nve = { get project() { return project; }, loadClip, setProject, draw, library, placeFromLibrary, get history() { return history; }, timeline: window.__timeline };
+window.__nve = { get project() { return project; }, loadClip, setProject, draw, library, placeFromLibrary, get history() { return history; }, timeline: window.__timeline, presets };

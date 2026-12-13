@@ -455,6 +455,40 @@ ipcMain.handle('autosave:load', async () => {
   }
 });
 
+// ---------- style presets ----------
+const presetsFile = () => path.join(app.getPath('userData'), 'presets.json');
+const STYLE_FILTERS = [{ name: 'Style presets', extensions: ['nvestyle', 'json'] }];
+
+ipcMain.handle('presets:load', async () => {
+  try {
+    return JSON.parse(await fs.readFile(presetsFile(), 'utf8'));
+  } catch {
+    return { presets: [], defaultId: null };
+  }
+});
+
+ipcMain.handle('presets:save', async (_e, data) => {
+  const file = presetsFile();
+  await fs.writeFile(`${file}.tmp`, JSON.stringify(data, null, 2), 'utf8');
+  await fs.rename(`${file}.tmp`, file);
+});
+
+ipcMain.handle('presets:export', async (_e, { name, data }) => {
+  const r = await dialog.showSaveDialog(win, {
+    defaultPath: `${String(name || 'styles').replace(/[\\/:*?"<>|]/g, '_')}.nvestyle`,
+    filters: STYLE_FILTERS,
+  });
+  if (r.canceled || !r.filePath) return null;
+  await fs.writeFile(r.filePath, JSON.stringify(data, null, 2), 'utf8');
+  return r.filePath;
+});
+
+ipcMain.handle('presets:import', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: STYLE_FILTERS });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return JSON.parse(await fs.readFile(r.filePaths[0], 'utf8'));
+});
+
 ipcMain.handle('shell:show', (_e, file) => shell.showItemInFolder(file));
 ipcMain.handle('shell:console', () => shell.openExternal('https://console.anthropic.com/settings/keys'));
 

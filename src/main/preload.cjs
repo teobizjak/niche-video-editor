@@ -44,6 +44,12 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('trending:progress', handler);
     },
   },
+  presets: {
+    load: () => ipcRenderer.invoke('presets:load'),
+    save: (data) => ipcRenderer.invoke('presets:save', data),
+    exportFile: (name, data) => ipcRenderer.invoke('presets:export', { name, data }),
+    importFile: () => ipcRenderer.invoke('presets:import'),
+  },
   autosave: {
     save: (project) => ipcRenderer.invoke('autosave:save', project),
     load: () => ipcRenderer.invoke('autosave:load'),

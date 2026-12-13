@@ -76,6 +76,30 @@
       </section>
 
       <aside class="panel">
+        <details open id="presets-section">
+          <summary>Style preset</summary>
+          <div class="row preset-pick">
+            <select id="preset-select" title="Pick a saved look. Your clip, text and memes stay."></select>
+            <span id="preset-state" class="muted"></span>
+          </div>
+          <div class="row">
+            <button id="preset-save" class="small">Save changes</button>
+            <button id="preset-new" class="small">Save as new…</button>
+            <button id="preset-rename" class="small ghost">Rename</button>
+            <button id="preset-delete" class="small ghost">Delete</button>
+          </div>
+          <div class="row hidden" id="preset-name-row">
+            <input id="preset-name" type="text" maxlength="60" />
+            <button id="preset-name-ok" class="small primary">Save</button>
+            <button id="preset-name-cancel" class="small ghost">Cancel</button>
+          </div>
+          <div class="row">
+            <button id="preset-default" class="small ghost" title="New projects start with this look">★ Use for new projects</button>
+            <button id="preset-export" class="small ghost" title="Save this preset as a file to share">Export…</button>
+            <button id="preset-import" class="small ghost" title="Add presets from a .nvestyle file">Import…</button>
+          </div>
+          <p class="hint">A preset holds the colors, text sizes, caption style, watermark and clip shape.</p>
+        </details>
         <details open>
           <summary>Clip</summary>
           <div class="row">
